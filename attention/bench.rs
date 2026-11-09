@@ -24,24 +24,22 @@
 //! Benchmark naming: attention/{dtype}
 //! Examples: attention/f32, attention/bf16, attention/i8
 
+#[cfg(feature = "cuda")]
+use std::ffi::{c_void, CString};
 use std::hint::black_box;
 
 use candle_core::{DType, Device, Tensor as CandleTensor};
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
-use numkong::{bf16, e4m3, f16, Attention, AttentionPackedMatrix, Capabilities, Tensor};
-
-use numwars::{try_spawn_pool, Settings};
-
-#[cfg(feature = "cuda")]
-use std::ffi::{c_void, CString};
-
 #[cfg(feature = "cuda")]
 use cudarc::{cublaslt::sys::cudaDataType, driver::result as driver};
+use numkong::{bf16, e4m3, f16, Attention, AttentionPackedMatrix, Capabilities, Tensor};
 #[cfg(feature = "cuda")]
 use numkong::{NumberLike, UnifiedAllocator};
+
 #[cfg(feature = "cuda")]
 use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, CublasLtTypes, GpuDevice, GpuScalar};
+use numwars::{try_spawn_pool, Settings};
 
 const HEAD_COUNT: usize = 8;
 
@@ -361,7 +359,7 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
                 (blocks, 1, 1),
                 (256, 1, 1),
                 0,
-                device.stream.cast(),
+                device.stream.as_raw().cast(),
                 &mut arguments,
             )
         }

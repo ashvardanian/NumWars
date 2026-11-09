@@ -4,10 +4,7 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering",
   "Topic :: Software Development :: Libraries",
@@ -15,10 +12,10 @@ classifiers = [
 dependencies = [] # Minimal base
 description = "Mixed-precision numerics benchmarks: NumKong vs competitors"
 keywords = ["benchmark", "simd", "numerical", "performance"]
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 name = "numwars"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 version = "8.0.0-rc.1"
 
 [project.optional-dependencies]
@@ -36,6 +33,7 @@ geospatial = [
   "tabulate>=0.9",
 ]
 mesh = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "scipy>=1.15", "pot>=0.9.5", "tabulate>=0.9"]
+# TensorFlow has no 3.15 wheels yet: `uv run --python 3.13 --extra ml`.
 ml = ["torch>=2.6", "tensorflow>=2.18", "jax>=0.4"]
 reduce = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "tabulate>=0.9"]
 similarities = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "scipy>=1.15", "tabulate>=0.9"]
@@ -69,3 +67,6 @@ extend-select = ["I"]
 [tool.ruff.lint.isort]
 known-first-party = ["numwars"]
 combine-as-imports = true
+
+[tool.uv.sources]
+numkong = { git = "https://github.com/ashvardanian/NumKong", branch = "main-v8" }

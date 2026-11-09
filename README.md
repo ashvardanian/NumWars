@@ -2,7 +2,10 @@
 
 ## Mixed-Precision Numerics Benchmarks for Rust & Python
 
-![NumWars banner](https://github.com/ashvardanian/ashvardanian/blob/master/repositories/NumWars-v1.png?raw=true)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/ashvardanian/ashvardanian/blob/master/repositories/NumWars-v8-dark.jpg?raw=true">
+  <img alt="NumWars banner" src="https://github.com/ashvardanian/ashvardanian/blob/master/repositories/NumWars-v8.jpg?raw=true">
+</picture>
 
 There are many strong libraries for numerical computing.
 Most of them are written in C, C++, and Fortran, with excellent Rust wrappers and Python bindings on top.
@@ -21,7 +24,7 @@ Of course, the APIs and internal kernels of those projects are different.
 So this repository focuses on the workload families NumKong was designed for and compares their effective throughput using the native unit for each operation family instead of forcing everything into fake global `ops/s`.
 
 > [!IMPORTANT]
-> The charts below were measured single-threaded on one core of an Intel Xeon5 Emerald Rapids, on October 14, 2026.
+> The charts below were measured single-threaded on one core of an Intel Xeon5 Emerald Rapids.
 > Each suite README keeps its reference numbers per machine, in an Intel Xeon5 Emerald Rapids section and an Apple M5 Pro section, both single-threaded.
 > The `dots`, `similarities` and `attention` READMEs add a 148× Nvidia SM100 section with GPU rows.
 > They will vary with CPU model, compiler flags, BLAS backend, and problem size.
@@ -340,7 +343,7 @@ See [mesh/README.md](mesh/README.md) for details.
 
 ## Replicating the Results
 
-### Rust
+### Replicating the Results in Rust
 
 Every Rust benchmark is a Criterion harness behind a Cargo feature gate.
 Run one suite at a time or all at once:
@@ -393,14 +396,14 @@ In Python, they need NumKong built with `-C cmake.define.NUMKONG_BUILD_CUDA=ON`,
 
 ```bash
 pip install -e ".[cuda]" --extra-index-url https://download.pytorch.org/whl/cu130
-pip install ../NumKong -C cmake.define.NUMKONG_BUILD_CUDA=ON
+pip install "numkong @ git+https://github.com/ashvardanian/NumKong" -C cmake.define.NUMKONG_BUILD_CUDA=ON
 NUMWARS_DEVICES=cuda:0 NUMWARS_FILTER=cuda NUMWARS_BATCH_PER_CORE=16384 python similarities/bench.py
 ```
 
 The Python suites read the same variables, and take no flags.
 An empty variable counts as unset, and a value that does not parse stops the run.
 
-### Python
+### Replicating the Results in Python
 
 Install with `uv` and run any suite directly:
 

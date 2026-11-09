@@ -42,20 +42,19 @@ use std::hint::black_box;
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
+#[cfg(feature = "cuda")]
+use cudarc::cublas::{result as cublas, sys as cublas_sys};
 use faer::linalg::matmul::triangular::BlockStructure;
 use numkong::prelude::*;
+#[cfg(feature = "cuda")]
+use numkong::UnifiedAllocator;
 use numkong::{
     bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2, Capabilities, Dots, StorageElement, SymmetricDotsOps,
 };
 
-use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
-
-#[cfg(feature = "cuda")]
-use cudarc::cublas::{result as cublas, sys as cublas_sys};
-#[cfg(feature = "cuda")]
-use numkong::UnifiedAllocator;
 #[cfg(feature = "cuda")]
 use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, GpuDevice, GpuMetric, GpuScalar};
+use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
 
 /// Resolve the parallelism setting for faer from the thread count.
 fn faer_parallelism(threads: usize) -> faer::Par {
@@ -504,6 +503,7 @@ unsafe fn cublas_ssyrk(
     depth: usize,
 ) -> cublas_sys::cublasStatus_t {
     use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
+
     let (count, depth) = (count as i64, depth as i64);
     unsafe {
         cublas_sys::cublasSsyrk_v2_64(
@@ -531,6 +531,7 @@ unsafe fn cublas_dsyrk(
     depth: usize,
 ) -> cublas_sys::cublasStatus_t {
     use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
+
     let (count, depth) = (count as i64, depth as i64);
     unsafe {
         cublas_sys::cublasDsyrk_v2_64(
@@ -617,7 +618,7 @@ fn bench_cublas_syrk<T: GpuScalar>(
 ) {
     let (count, depth) = (vectors.shape()[0], vectors.shape()[1]);
     let handle = cublas::create_handle().expect("Failed to create a cuBLAS handle");
-    unsafe { cublas::set_stream(handle, device.stream.cast()) }.expect("Failed to set the cuBLAS stream");
+    unsafe { cublas::set_stream(handle, device.stream.as_raw().cast()) }.expect("Failed to set the cuBLAS stream");
     let mut gram = Tensor::<T::Product, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
     let launch = |gram: &mut Tensor<T::Product, UnifiedAllocator>| {
         let status = unsafe { syrk(handle, vectors.as_ptr(), gram.as_mut_ptr(), count, depth) };

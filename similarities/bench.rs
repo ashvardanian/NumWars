@@ -31,11 +31,15 @@
 //! Benchmark naming: similarities/{metric}/{dtype} and similarities/symmetric/{metric}/{dtype}
 //! Examples: similarities/angulars/f32, similarities/euclideans/f64, similarities/symmetric/hammings/u1x8
 
+#[cfg(feature = "cuda")]
+use std::ffi::{c_void, CString};
 use std::hint::black_box;
 use std::ops::Index;
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
+#[cfg(feature = "cuda")]
+use cudarc::{cublaslt::sys::cudaDataType, driver::result as driver};
 use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_traits::Float;
@@ -44,18 +48,12 @@ use numkong::{
     bf16, u1x8, Angulars, Capabilities, Euclideans, SymmetricAngularsOps, SymmetricEuclideansOps, SymmetricHammingsOps,
     SymmetricJaccardsOps,
 };
-
-use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
-
-#[cfg(feature = "cuda")]
-use std::ffi::{c_void, CString};
-
-#[cfg(feature = "cuda")]
-use cudarc::{cublaslt::sys::cudaDataType, driver::result as driver};
 #[cfg(feature = "cuda")]
 use numkong::{e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, NumberLike, StorageElement, UnifiedAllocator};
+
 #[cfg(feature = "cuda")]
 use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, GpuDevice, GpuMetric, GpuScalar};
+use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
 
 // region: SYRK Baselines
 
@@ -931,7 +929,7 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
                 (blocks, 1, 1),
                 (256, 1, 1),
                 0,
-                device.stream.cast(),
+                device.stream.as_raw().cast(),
                 &mut arguments,
             )
         }

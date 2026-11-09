@@ -23,16 +23,14 @@ extern crate blas_src;
 extern crate openblas_src;
 
 use std::env;
-use std::time::Duration;
-
 #[cfg(feature = "openblas-src")]
 use std::ffi::c_int;
+use std::time::Duration;
 
 use criterion::Criterion;
-use numkong::{bf16, e2m3, e3m2, e4m3, e5m2, f16};
-
 #[cfg(feature = "forkunion")]
 use forkunion::{ThreadPool, Topology};
+use numkong::{bf16, e2m3, e3m2, e4m3, e5m2, f16};
 #[cfg(feature = "forkunion")]
 use numkong::{Dots, DotsPackedMatrix, TensorRef};
 
@@ -372,7 +370,7 @@ mod gpu {
     use cudarc::cublas::sys::cublasOperation_t;
     use cudarc::cublaslt::{result as cublaslt, sys};
     use numkong::{bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, Capabilities, Dots, StorageElement};
-    use numkong::{Tensor, UnifiedAllocator};
+    use numkong::{Stream, Tensor, UnifiedAllocator};
     use rand::{rngs::StdRng, RngExt, SeedableRng};
 
     use super::Settings;
@@ -625,12 +623,12 @@ mod gpu {
     pub struct GpuDevice {
         pub ordinal: usize,
         pub capabilities: Capabilities,
-        pub stream: *mut c_void,
+        pub stream: Stream,
     }
 
     /// B packed on one GPU for its packed kernels, with the columns it holds.
-    pub struct GpuPacked {
-        bytes: Tensor<u8, UnifiedAllocator>,
+    pub struct GpuPacked<'device> {
+        bytes: Tensor<u8, UnifiedAllocator<'device>>,
         columns: usize,
     }
 
@@ -641,12 +639,12 @@ mod gpu {
         }
 
         /// Memory the host and this device both address, where every operand of a GPU row lives.
-        pub fn allocator(&self) -> UnifiedAllocator {
-            UnifiedAllocator::new(self.capabilities)
+        pub fn allocator(&self) -> UnifiedAllocator<'_> {
+            UnifiedAllocator::new(&self.stream)
         }
 
         /// A unified `shape` tensor of random operands drawn from `seed`.
-        pub fn random<Scalar: GpuScalar>(&self, shape: &[usize], seed: u64) -> Tensor<Scalar, UnifiedAllocator> {
+        pub fn random<Scalar: GpuScalar>(&self, shape: &[usize], seed: u64) -> Tensor<Scalar, UnifiedAllocator<'_>> {
             let mut rng = StdRng::seed_from_u64(seed);
             let mut tensor = Tensor::zeros_in(shape, self.allocator()).expect("Failed to allocate unified memory");
             tensor
@@ -658,7 +656,7 @@ mod gpu {
 
         /// Waits for every launch queued on the stream, so a timed round counts finished work.
         pub fn synchronize(&self) {
-            unsafe { self.capabilities.synchronize(self.stream) }.expect("Failed to synchronize the stream");
+            self.stream.synchronize().expect("Failed to synchronize the stream");
         }
 
         /// The kernel of `kind` for `dtype` this device runs, cast to its punned signature `Kernel`.
@@ -680,7 +678,7 @@ mod gpu {
 
         /// Queues packing `matrix`, `[columns, depth]`, for this device's packed kernels, or answers
         /// `None` when it has no packer for `Scalar`.
-        pub fn pack<Scalar: GpuScalar>(&self, matrix: &Tensor<Scalar, UnifiedAllocator>) -> Option<GpuPacked> {
+        pub fn pack<Scalar: GpuScalar>(&self, matrix: &Tensor<Scalar, UnifiedAllocator>) -> Option<GpuPacked<'_>> {
             let &[columns, depth] = matrix.shape() else {
                 panic!("Packing needs a matrix");
             };
@@ -693,7 +691,7 @@ mod gpu {
             let stride = matrix.stride_bytes(0) as usize;
             let (source, target) = (matrix.as_ptr().cast(), packed.as_mut_ptr().cast());
             self.check("dots_pack", unsafe {
-                pack(source, columns, depth, stride, target, 0, columns, self.stream)
+                pack(source, columns, depth, stride, target, 0, columns, self.stream.as_raw())
             });
             Some(GpuPacked { bytes: packed, columns })
         }
@@ -723,7 +721,7 @@ mod gpu {
                     depth,
                     strides.0,
                     strides.1,
-                    self.stream,
+                    self.stream.as_raw(),
                 )
             };
             self.check("packed", status);
@@ -754,7 +752,7 @@ mod gpu {
                     strides.1,
                     0,
                     count,
-                    self.stream,
+                    self.stream.as_raw(),
                 )
             };
             self.check("symmetric", status);
@@ -768,7 +766,7 @@ mod gpu {
             keys: &Tensor<Scalar, UnifiedAllocator>,
             values: &Tensor<Scalar, UnifiedAllocator>,
             depth: usize,
-        ) -> Option<GpuKeyValues> {
+        ) -> Option<GpuKeyValues<'_>> {
             let &[tokens, width] = keys.shape() else {
                 panic!("Packing needs a matrix of keys");
             };
@@ -798,7 +796,7 @@ mod gpu {
                     target,
                     0,
                     heads,
-                    self.stream,
+                    self.stream.as_raw(),
                 )
             };
             self.check("attention_pack", status);
@@ -844,7 +842,7 @@ mod gpu {
                     std::ptr::null_mut(),
                     0,
                     tokens * heads,
-                    self.stream,
+                    self.stream.as_raw(),
                 )
             };
             self.check("attention_packed", status);
@@ -853,8 +851,8 @@ mod gpu {
     }
 
     /// Keys and values packed on one GPU for its attention kernel, with their heads and depth.
-    pub struct GpuKeyValues {
-        bytes: Tensor<u8, UnifiedAllocator>,
+    pub struct GpuKeyValues<'device> {
+        bytes: Tensor<u8, UnifiedAllocator<'device>>,
         heads: usize,
         depth: usize,
     }
@@ -862,7 +860,6 @@ mod gpu {
     impl Drop for GpuDevice {
         fn drop(&mut self) {
             self.synchronize();
-            unsafe { Capabilities::stream_free_cuda(self.stream) }.expect("Failed to free the stream");
         }
     }
 
@@ -872,11 +869,10 @@ mod gpu {
         let mut devices = Vec::new();
         for ordinal in settings.devices.clone().unwrap_or_else(|| vec![0]) {
             let opened = Capabilities::cuda_enabled(ordinal).and_then(|capabilities| {
-                let stream = unsafe { Capabilities::stream_init_cuda(ordinal) }?;
                 Ok(GpuDevice {
                     ordinal,
                     capabilities,
-                    stream,
+                    stream: Stream::new(capabilities, ordinal)?,
                 })
             });
             match opened {
@@ -924,13 +920,13 @@ mod gpu {
 
     /// One cuBLASLt `C = A × Bᵀ` over row-major operands in unified memory, planned once with the
     /// algorithm cuBLASLt ranks first, and queued on a device's stream.
-    pub struct CublasLtGemm {
+    pub struct CublasLtGemm<'device> {
         handle: sys::cublasLtHandle_t,
         description: sys::cublasLtMatmulDesc_t,
         layouts: [sys::cublasLtMatrixLayout_t; 3],
         algorithm: sys::cublasLtMatmulAlgo_t,
-        workspace: Tensor<u8, UnifiedAllocator>,
-        scales: Vec<Tensor<u8, UnifiedAllocator>>,
+        workspace: Tensor<u8, UnifiedAllocator<'device>>,
+        scales: Vec<Tensor<u8, UnifiedAllocator<'device>>>,
         alpha: [u8; 8],
         beta: [u8; 8],
         stream: *mut c_void,
@@ -965,15 +961,16 @@ mod gpu {
         }
     }
 
-    impl CublasLtGemm {
+    impl<'device> CublasLtGemm<'device> {
         /// Plans the GEMM `layout` describes on `device`, or answers the error cuBLASLt gives for
         /// types or a shape it has no kernel for.
         pub fn new(
-            device: &GpuDevice,
+            device: &'device GpuDevice,
             types: CublasLtTypes,
             layout: CublasLtLayout,
         ) -> Result<Self, cublaslt::CublasError> {
             use sys::cublasLtMatmulDescAttributes_t::*;
+
             let CublasLtLayout {
                 rows, columns, depth, ..
             } = layout;
@@ -986,7 +983,7 @@ mod gpu {
                 scales: Vec::new(),
                 alpha: [0; 8],
                 beta: [0; 8],
-                stream: device.stream,
+                stream: device.stream.as_raw(),
             };
             let description = cublaslt::create_matmul_desc(types.compute, types.scale)?;
             gemm.description = description;
@@ -1049,6 +1046,7 @@ mod gpu {
             gemm.layouts[2] = cublaslt::create_matrix_layout(types.output, columns, rows, c_stride)?;
             if layout.batches > 1 {
                 use sys::cublasLtMatrixLayoutAttribute_t::*;
+
                 let count = layout.batches as i32;
                 let [a_batch, b_batch, c_batch] = layout.batch_strides.map(|stride| stride as i64);
                 for (matrix, batch_stride) in gemm.layouts.into_iter().zip([b_batch, a_batch, c_batch]) {
@@ -1130,7 +1128,7 @@ mod gpu {
         }
     }
 
-    impl Drop for CublasLtGemm {
+    impl Drop for CublasLtGemm<'_> {
         fn drop(&mut self) {
             unsafe {
                 for layout in self.layouts.into_iter().filter(|layout| !layout.is_null()) {

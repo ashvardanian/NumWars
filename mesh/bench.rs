@@ -189,11 +189,13 @@ fn run_numkong<T: Shapes + Sync>(
         bench.iter(|| {
             let columns = &column_pack;
             match (kind, pool.as_mut()) {
-                (ShapeKind::Chamfers, None) => row_pack.chamfers(columns, &mut distances, None),
-                (ShapeKind::Chamfers, Some(pool)) => row_pack.chamfers_parallel(columns, &mut distances, None, pool),
-                (ShapeKind::Hausdorffs, None) => row_pack.hausdorffs(columns, &mut distances, None),
+                (ShapeKind::Chamfers, None) => row_pack.chamfers(columns, &mut distances, None, T::UNBOUNDED),
+                (ShapeKind::Chamfers, Some(pool)) => {
+                    row_pack.chamfers_parallel(columns, &mut distances, None, T::UNBOUNDED, pool)
+                }
+                (ShapeKind::Hausdorffs, None) => row_pack.hausdorffs(columns, &mut distances, None, T::UNBOUNDED),
                 (ShapeKind::Hausdorffs, Some(pool)) => {
-                    row_pack.hausdorffs_parallel(columns, &mut distances, None, pool)
+                    row_pack.hausdorffs_parallel(columns, &mut distances, None, T::UNBOUNDED, pool)
                 }
                 (ShapeKind::WassersteinProcrustes, None) => {
                     row_pack.wassersteinprocrustes(columns, &mut distances, None)
