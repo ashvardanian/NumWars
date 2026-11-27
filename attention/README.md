@@ -41,8 +41,8 @@ Also benchmarked: `numpy.matmul`.
 
 | NumKong                                  |      Speed | Speedup | Alternative                                                       |     Speed |
 | :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------------- | --------: |
-| `numkong.attention_packed`, _bf16 → f32_ |  592 GSO/s |   0.88× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 669 GSO/s |
-| `numkong.attention_packed`, _f16 → f32_  | 1.50 GSO/s | 0.0023× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 658 GSO/s |
+| `numkong.attention_packed`, _bf16 → f32_ |  592 GSO/s |   1.04× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 569 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 1.50 GSO/s | 0.0025× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 603 GSO/s |
 | `numkong.attention_packed`, _e4m3 → f32_ |  621 GSO/s |       – | –                                                                 |         – |
 | `numkong.attention_packed`, _i8 → f32_   |  767 GSO/s |       – | –                                                                 |         – |
 
@@ -67,8 +67,8 @@ Also benchmarked: `numpy.matmul`.
 
 | NumKong                                  |      Speed | Speedup | Alternative                                                       |      Speed |
 | :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------------- | ---------: |
-| `numkong.attention_packed`, _bf16 → f32_ | 27.4 GSO/s |   0.19× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ |  141 GSO/s |
-| `numkong.attention_packed`, _f16 → f32_  | 27.3 GSO/s |   8.28× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 3.30 GSO/s |
+| `numkong.attention_packed`, _bf16 → f32_ | 27.4 GSO/s |   0.19× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ |  140 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 27.3 GSO/s |   8.34× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 3.28 GSO/s |
 | `numkong.attention_packed`, _e4m3 → f32_ | 32.0 GSO/s |       – | –                                                                 |          – |
 | `numkong.attention_packed`, _i8 → f32_   |  150 GSO/s |       – | –                                                                 |          – |
 
@@ -94,7 +94,7 @@ Also benchmarked: `numpy.matmul`.
 | NumKong                                  |     Speed | Speedup | Alternative                                                       |      Speed |
 | :--------------------------------------- | --------: | ------: | :---------------------------------------------------------------- | ---------: |
 | `numkong.attention_packed`, _bf16 → f32_ | 794 GSO/s |   92.3× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 8.60 GSO/s |
-| `numkong.attention_packed`, _f16 → f32_  | 792 GSO/s |   92.2× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 8.59 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 792 GSO/s |   92.0× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 8.61 GSO/s |
 | `numkong.attention_packed`, _e4m3 → f32_ | 769 GSO/s |       – | –                                                                 |          – |
 | `numkong.attention_packed`, _i8 → f32_   | 877 GSO/s |       – | –                                                                 |          – |
 
@@ -119,8 +119,8 @@ Also benchmarked: `torch.nn.functional.scaled_dot_product_attention<flash>`, `to
 
 | NumKong                                  |       Speed | Speedup | Alternative                                                              |     Speed |
 | :--------------------------------------- | ----------: | ------: | :----------------------------------------------------------------------- | --------: |
-| `numkong.attention_packed`, _bf16 → f32_ |   231 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 344 TSO/s |
-| `numkong.attention_packed`, _f16 → f32_  |   224 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 334 TSO/s |
+| `numkong.attention_packed`, _bf16 → f32_ |   231 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 345 TSO/s |
+| `numkong.attention_packed`, _f16 → f32_  |   224 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 336 TSO/s |
 | `numkong.attention_packed`, _e4m3 → f32_ | 357 TSO/s ✗ |       – | –                                                                        |         – |
 | `numkong.attention_packed`, _i8 → f32_   |   353 TSO/s |       – | –                                                                        |         – |
 

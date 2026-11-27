@@ -22,7 +22,7 @@ def similarities_rivals(metric: str, dtype_str: str, a, b) -> dict:
         return {}
 
     def pytorch_round():
-        distances = torch.cdist(a, b)
+        distances = torch.cdist(a, b)  # timed: torch.cdist allocates its output
         torch.cuda.synchronize(a.device)
         return distances
 
@@ -35,8 +35,8 @@ SDPA_BACKENDS = {"flash": "FLASH_ATTENTION", "efficient": "EFFICIENT_ATTENTION"}
 
 def attention_rivals(device, dtype_str: str, queries, keys, values, head_dim: int) -> dict:
     """PyTorch's fused `scaled_dot_product_attention` over heads-first copies of the `[rows, heads × depth]`
-    operands under each backend, by library slug and row label like `<flash,rocm:0>`, each round returning
-    its synchronized `[1, heads, queries, depth]` output."""
+    operands under each backend, by library slug and row label like `<flash,rocm:0>`, each with the context
+    that selects its backend and a round returning its synchronized `[1, heads, queries, depth]` output."""
     import torch
     import torch.nn.attention as sdpa
 
@@ -46,14 +46,16 @@ def attention_rivals(device, dtype_str: str, queries, keys, values, head_dim: in
         tensor.view(tensor.shape[0], -1, head_dim).transpose(0, 1).contiguous()[None]
         for tensor in (queries, keys, values)
     ]
-    rounds = {}
-    for backend, member in SDPA_BACKENDS.items():
 
-        def torch_round(member=member):
-            with sdpa.sdpa_kernel(getattr(sdpa.SDPBackend, member)), torch.no_grad():
-                attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)
-            torch.cuda.synchronize(queries.device)
-            return attended
+    def torch_round():
+        attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)  # timed: SDPA allocates its output
+        torch.cuda.synchronize(queries.device)
+        return attended
 
-        rounds["torch", f"<{backend},rocm:{device.ordinal}>"] = torch_round
-    return rounds
+    return {
+        ("torch", f"<{backend},rocm:{device.ordinal}>"): (
+            torch_round,
+            sdpa.sdpa_kernel(getattr(sdpa.SDPBackend, member)),
+        )
+        for backend, member in SDPA_BACKENDS.items()
+    }

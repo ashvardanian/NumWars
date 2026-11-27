@@ -22,6 +22,7 @@ Or with traditional pip:
     python attention/bench.py
 """
 
+import contextlib
 import json
 import sys
 from dataclasses import dataclass
@@ -130,11 +131,11 @@ def benchmark_torch(
     keys = torch.randn(1, HEAD_COUNT, kv_length, head_dim, generator=generator).to(dtype) * 0.3
     values = torch.randn(1, HEAD_COUNT, kv_length, head_dim, generator=generator).to(dtype) * 0.3
 
-    def _torch_attention():
-        with torch.no_grad():
-            return F.scaled_dot_product_attention(queries, keys, values)
-
-    duration = measure_average_duration(_torch_attention, settings)
+    with torch.no_grad():
+        duration = measure_average_duration(
+            lambda: F.scaled_dot_product_attention(queries, keys, values),  # timed: SDPA allocates its output
+            settings,
+        )
     num_operations = attention_operations(kv_length, head_dim, query_count)
     return BenchmarkResult(
         library="PyTorch",
@@ -157,11 +158,11 @@ def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: S
     scale = 1.0 / np.sqrt(head_dim)
 
     def _numpy_attention():
-        scores = np.matmul(queries, keys.transpose(0, 2, 1)) * scale
+        scores = np.matmul(queries, keys.transpose(0, 2, 1)) * scale  # timed: NumPy allocates each step
         scores -= scores.max(axis=-1, keepdims=True)
         weights = np.exp(scores)
         weights /= weights.sum(axis=-1, keepdims=True)
-        return np.matmul(weights, values)
+        return np.matmul(weights, values)  # timed: NumPy allocates each step
 
     duration = measure_average_duration(_numpy_attention, settings)
     num_operations = attention_operations(kv_length, head_dim, query_count)
@@ -297,10 +298,14 @@ def benchmark_gpu(
                 print(f"Skipping {name}: {metal.NUMKONG_REFUSAL}")
             numkong, rivals = {}, metal.attention_rivals(device, dtype_str, hosts, head_dim)
     # The rivals round their outputs to their input precision, coarser than the keys' summation error.
-    rounds = {key: (one_round, "f32", NUMKONG_TOLERANCES[dtype_str]) for key, one_round in numkong.items()}
-    for key, one_round in rivals.items():
+    rounds = {
+        key: (one_round, contextlib.nullcontext(), "f32", NUMKONG_TOLERANCES[dtype_str])
+        for key, one_round in numkong.items()
+    }
+    for key, (one_round, context) in rivals.items():
         rounds[key] = (
             one_round,
+            context,
             dtype_str,
             max(GPU_TOLERANCE, 2 * torch.finfo(getattr(torch, GPU_DTYPES[dtype_str])).eps),
         )
@@ -317,23 +322,24 @@ def benchmark_gpu(
     )
 
     results = []
-    for (slug, label), (one_round, output_dtype, tolerance) in rounds.items():
+    for (slug, label), (one_round, context, output_dtype, tolerance) in rounds.items():
         name = names[slug, label]
         if not settings.selects(name):
             continue
         if settings.output == "table":
             print(f"Benchmarking {name}")
-        try:
-            found = one_round()
-        except RuntimeError as error:  # a backend that declines this shape or device skips its own row
-            print(f"Skipping {name}: {str(error).splitlines()[0]}")
-            continue
-        if found.dim() == 4:  # PyTorch's heads-first [1, heads, queries, depth] back to [queries, heads × depth]
-            found = found[0].transpose(0, 1).reshape(query_count, width)
-        mismatch = gpu_check(name, found[:leading].cpu().double().numpy(), expected, False, tolerance)
-        if mismatch:
-            print(f"✗ {mismatch}")
-        duration = measure_average_duration(one_round, settings)
+        with context:
+            try:
+                found = one_round()
+            except RuntimeError as error:  # a backend that declines this shape or device skips its own row
+                print(f"Skipping {name}: {str(error).splitlines()[0]}")
+                continue
+            if found.dim() == 4:  # PyTorch's heads-first [1, heads, queries, depth] back to [queries, heads × depth]
+                found = found[0].transpose(0, 1).reshape(query_count, width)
+            mismatch = gpu_check(name, found[:leading].cpu().double().numpy(), expected, False, tolerance)
+            if mismatch:
+                print(f"✗ {mismatch}")
+            duration = measure_average_duration(one_round, settings)
         results.append(gpu_result(GPU_LIBRARIES[slug], dtype_str, output_dtype, shape, duration, label, mismatch))
     torch.cuda.empty_cache()
     return results
@@ -364,11 +370,11 @@ def benchmark_cupy_gpu(
         queries, keys, values = (cupy.asarray(array) for array in (queries_host, keys_host, values_host))
 
         def cupy_round():
-            scores = cupy.matmul(queries, keys.transpose(0, 2, 1)) * scale
+            scores = cupy.matmul(queries, keys.transpose(0, 2, 1)) * scale  # timed: CuPy allocates each step
             scores -= scores.max(axis=-1, keepdims=True)
             weights = cupy.exp(scores)
             weights /= weights.sum(axis=-1, keepdims=True)
-            attended = cupy.matmul(weights, values)
+            attended = cupy.matmul(weights, values)  # timed: CuPy allocates each step
             cupy.cuda.Device().synchronize()
             return attended
 

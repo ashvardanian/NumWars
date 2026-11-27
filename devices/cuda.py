@@ -14,44 +14,55 @@ def dots_rivals(dtype_str: str, a, b) -> dict:
 
     if dtype_str in ("f64", "f32", "f16", "bf16"):
         product = output(a.dtype)
-        rounds["pytorch"] = (lambda: torch.matmul(a, b.T, out=product), product)
+        rounds["pytorch"] = (
+            lambda: (torch.matmul(a, b.T, out=product), torch.cuda.synchronize(a.device)),
+            product,
+        )
     elif dtype_str == "e4m3":
         scale, product = torch.ones((), dtype=torch.float32, device=a.device), output(torch.float32)
         rounds["pytorch"] = (
-            lambda: torch._scaled_mm(a, b.T, scale, scale, out_dtype=torch.float32, out=product),
+            lambda: (
+                torch._scaled_mm(a, b.T, scale, scale, out_dtype=torch.float32, out=product),
+                torch.cuda.synchronize(a.device),
+            ),
             product,
         )
     elif dtype_str == "i8":
         product = output(torch.int32)
-        rounds["pytorch"] = (lambda: torch._int_mm(a, b.T, out=product), product)
+        rounds["pytorch"] = (lambda: (torch._int_mm(a, b.T, out=product), torch.cuda.synchronize(a.device)), product)
     try:
         import cupy
     except ImportError:
         cupy = None
     if cupy is not None and dtype_str in ("f64", "f32", "f16"):
+        device = cupy.cuda.Device(a.device.index)
         cupy_product = output(a.dtype)
         left, right, target = cupy.from_dlpack(a), cupy.from_dlpack(b).T, cupy.from_dlpack(cupy_product)
-        rounds["cupy"] = (lambda: cupy.matmul(left, right, out=target), cupy_product)
-    return {
-        library: ((lambda multiply=multiply: (multiply(), torch.cuda.synchronize(a.device))), product)
-        for library, (multiply, product) in rounds.items()
-    }
+
+        def cupy_round():
+            with device:
+                cupy.matmul(left, right, out=target)
+                device.synchronize()
+
+        rounds["cupy"] = (cupy_round, cupy_product)
+    return rounds
 
 
-# The norm epilogues CuPy fuses after its cuBLAS product, reading norms computed beforehand.
+# The norm epilogues CuPy fuses after its cuBLAS product, given the row norms of either side.
 EPILOGUES = {
-    "angular": ("T dot, F inverse_a, F inverse_b", "F distance", "distance = 1 - (F)dot * inverse_a * inverse_b"),
+    "angular": ("T dot, F norm_a, F norm_b", "F distance", "distance = 1 - (F)dot / (norm_a * norm_b)"),
     "euclidean": (
-        "T dot, F squared_a, F squared_b",
+        "T dot, F norm_a, F norm_b",
         "F distance",
-        "distance = sqrt(max(squared_a + squared_b - 2 * (F)dot, (F)0))",
+        "distance = sqrt(max(norm_a * norm_a + norm_b * norm_b - 2 * (F)dot, (F)0))",
     ),
 }
 
 
 def similarities_rivals(metric: str, dtype_str: str, a, b) -> dict:
     """The CuPy and PyTorch rounds of `metric` between the rows of `a` and `b`, by library, each returning
-    its synchronized output: CuPy's cuBLAS product and fused epilogue, and `torch.cdist` for Euclidean."""
+    its synchronized output: CuPy's norms of the rows of `a`, cuBLAS product and fused epilogue, and
+    `torch.cdist` for Euclidean."""
     import torch
 
     rounds = {}
@@ -60,27 +71,30 @@ def similarities_rivals(metric: str, dtype_str: str, a, b) -> dict:
     except ImportError:
         cupy = None
     if cupy is not None and dtype_str in ("f64", "f32", "f16", "bf16"):
-        left, right = cupy.from_dlpack(a), cupy.from_dlpack(b)
-        precision = cupy.float64 if dtype_str == "f64" else cupy.float32
-        squared_a = (left.astype(precision) ** 2).sum(axis=1)
-        squared_b = (right.astype(precision) ** 2).sum(axis=1)
-        if metric == "angular":
-            squared_a, squared_b = 1 / cupy.sqrt(squared_a), 1 / cupy.sqrt(squared_b)
-        norms = squared_a[:, None], squared_b[None, :]
-        product = cupy.empty((left.shape[0], right.shape[0]), dtype=left.dtype)
-        distances = cupy.empty(product.shape, dtype=precision)
-        epilogue = cupy.ElementwiseKernel(*EPILOGUES[metric], name=f"numwars_{metric}s")
+        device = cupy.cuda.Device(a.device.index)
+        with device:
+            left, right = cupy.from_dlpack(a), cupy.from_dlpack(b)
+            precision = cupy.float64 if dtype_str == "f64" else cupy.float32
+            norms_b = cupy.linalg.norm(right.astype(precision, copy=False), axis=1)
+            product = cupy.empty((left.shape[0], right.shape[0]), dtype=left.dtype)
+            distances = cupy.empty(product.shape, dtype=precision)
+            epilogue = cupy.ElementwiseKernel(*EPILOGUES[metric], name=f"numwars_{metric}s")
+            found = torch.from_dlpack(distances)
 
         def cupy_round():
-            epilogue(cupy.matmul(left, right.T, out=product), *norms, distances)
-            torch.cuda.synchronize(a.device)
-            return torch.from_dlpack(distances)
+            with device:
+                norms_a = cupy.linalg.norm(
+                    left.astype(precision, copy=False), axis=1
+                )  # timed: CuPy allocates the norms
+                epilogue(cupy.matmul(left, right.T, out=product), norms_a[:, None], norms_b[None, :], distances)
+                device.synchronize()
+            return found
 
         rounds["cupy"] = cupy_round
     if metric == "euclidean" and dtype_str in ("f64", "f32"):
 
         def pytorch_round():
-            distances = torch.cdist(a, b)
+            distances = torch.cdist(a, b)  # timed: torch.cdist allocates its output
             torch.cuda.synchronize(a.device)
             return distances
 
@@ -94,8 +108,8 @@ SDPA_BACKENDS = {"cudnn": "CUDNN_ATTENTION", "flash": "FLASH_ATTENTION", "effici
 
 def attention_rivals(device, dtype_str: str, queries, keys, values, head_dim: int) -> dict:
     """PyTorch's fused `scaled_dot_product_attention` over heads-first copies of the `[rows, heads × depth]`
-    operands under each backend, by library slug and row label like `<cudnn,cuda:0>`, each round returning
-    its synchronized `[1, heads, queries, depth]` output."""
+    operands under each backend, by library slug and row label like `<cudnn,cuda:0>`, each with the context
+    that selects its backend and a round returning its synchronized `[1, heads, queries, depth]` output."""
     import torch
     import torch.nn.attention as sdpa
 
@@ -105,14 +119,16 @@ def attention_rivals(device, dtype_str: str, queries, keys, values, head_dim: in
         tensor.view(tensor.shape[0], -1, head_dim).transpose(0, 1).contiguous()[None]
         for tensor in (queries, keys, values)
     ]
-    rounds = {}
-    for backend, member in SDPA_BACKENDS.items():
 
-        def torch_round(member=member):
-            with sdpa.sdpa_kernel(getattr(sdpa.SDPBackend, member)), torch.no_grad():
-                attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)
-            torch.cuda.synchronize(queries.device)
-            return attended
+    def torch_round():
+        attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)  # timed: SDPA allocates its output
+        torch.cuda.synchronize(queries.device)
+        return attended
 
-        rounds["torch", f"<{backend},cuda:{device.ordinal}>"] = torch_round
-    return rounds
+    return {
+        ("torch", f"<{backend},cuda:{device.ordinal}>"): (
+            torch_round,
+            sdpa.sdpa_kernel(getattr(sdpa.SDPBackend, member)),
+        )
+        for backend, member in SDPA_BACKENDS.items()
+    }
