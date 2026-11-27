@@ -5,7 +5,7 @@ Ragged scaled-dot-product attention over a pre-packed KV cache with 8 heads:
 $$O = \mathrm{softmax}\left(\frac{QK^\top}{\sqrt{d}}\right) V$$
 
 Speeds are in scalar operations per second: GSO/s on CPUs and TSO/s on GPUs.
-Speedup is NumKong's speed over the fastest alternative on the same chip, in the same language, with the same input type; `–` marks a row without an alternative, `✗` a result that failed its check, and `⋯` an alternative not measured on this chip.
+Speedup is NumKong's speed over the fastest alternative on the same chip, in the same language, with the same input type; `–` marks a row without an alternative, `✗` a result that failed its check, and `⋯` a cell not measured on this chip.
 NumKong's attention kernels are mixed-precision by design: _bf16_, _f16_, _e4m3_ and _i8_ inputs all produce _f32_ outputs.
 The mainstream baselines have no fused CPU attention below _f32_ and _bf16_:
 
@@ -22,18 +22,18 @@ The GPU rows race NumKong's CUDA kernels against:
 
 A `✗` marks a GPU row whose first round strays from NumKong's CPU attention by more than the rounding of its probability format.
 
-## Intel Xeon5 Emerald Rapids
+## Intel Xeon6 Granite Rapids
 
 ### Rust
 
-| NumKong                                                   |      Speed | Speedup | Alternative                                |      Speed |
-| :-------------------------------------------------------- | ---------: | ------: | :----------------------------------------- | ---------: |
-| `numkong::AttentionPackedMatrix::attention`, _bf16 → f32_ |  719 GSO/s |       – | –                                          |          – |
-| `numkong::AttentionPackedMatrix::attention`, _f16 → f32_  | 1.56 GSO/s |  0.049× | `candle_core::Tensor::matmul`, _f16 → f16_ | 31.7 GSO/s |
-| `numkong::AttentionPackedMatrix::attention`, _e4m3 → f32_ |  718 GSO/s |       – | –                                          |          – |
-| `numkong::AttentionPackedMatrix::attention`, _i8 → f32_   |  861 GSO/s |       – | –                                          |          – |
+| NumKong                                                        |      Speed | Speedup | Alternative                                |      Speed |
+| :------------------------------------------------------------- | ---------: | ------: | :----------------------------------------- | ---------: |
+| `numkong::AttentionPackedMatrix::attention_into`, _bf16 → f32_ |  672 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _f16 → f32_  | 1.56 GSO/s |  0.062× | `candle_core::Tensor::matmul`, _f16 → f16_ | 25.2 GSO/s |
+| `numkong::AttentionPackedMatrix::attention_into`, _e4m3 → f32_ |  758 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _i8 → f32_   |  860 GSO/s |       – | –                                          |          – |
 
-> Measured October 15, 2026.
+> Measured November 27, 2026.
 
 ### Python
 
@@ -41,38 +41,90 @@ Also benchmarked: `numpy.matmul`.
 
 | NumKong                                  |      Speed | Speedup | Alternative                                                       |     Speed |
 | :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------------- | --------: |
-| `numkong.attention_packed`, _bf16 → f32_ |  633 GSO/s |   0.94× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 675 GSO/s |
-| `numkong.attention_packed`, _f16 → f32_  | 1.57 GSO/s | 0.0090× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 174 GSO/s |
-| `numkong.attention_packed`, _e4m3 → f32_ |  614 GSO/s |       – | –                                                                 |         – |
-| `numkong.attention_packed`, _i8 → f32_   |  861 GSO/s |       – | –                                                                 |         – |
+| `numkong.attention_packed`, _bf16 → f32_ |  592 GSO/s |   0.88× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 669 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 1.50 GSO/s | 0.0023× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 658 GSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ |  621 GSO/s |       – | –                                                                 |         – |
+| `numkong.attention_packed`, _i8 → f32_   |  767 GSO/s |       – | –                                                                 |         – |
 
-> Measured October 15, 2026.
+> Measured November 27, 2026.
 
-## 148× Nvidia SM100
+## AWS Graviton4
 
 ### Rust
 
-| NumKong                             |         Speed | Speedup | Alternative                     |     Speed |
-| :---------------------------------- | ------------: | ------: | :------------------------------ | --------: |
-| `nk_attention_packed`, _bf16 → f32_ |     912 TSO/s |   6.35× | `cublasLtMatmul`, _bf16 → bf16_ | 144 TSO/s |
-| `nk_attention_packed`, _f16 → f32_  |     884 TSO/s |   6.03× | `cublasLtMatmul`, _f16 → f16_   | 147 TSO/s |
-| `nk_attention_packed`, _e4m3 → f32_ | 1,011 TSO/s ✗ |       – | –                               |         – |
-| `nk_attention_packed`, _i8 → f32_   |     864 TSO/s |       – | –                               |         – |
+| NumKong                                                        |      Speed | Speedup | Alternative                                |      Speed |
+| :------------------------------------------------------------- | ---------: | ------: | :----------------------------------------- | ---------: |
+| `numkong::AttentionPackedMatrix::attention_into`, _bf16 → f32_ | 29.4 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _f16 → f32_  | 32.4 GSO/s |   0.88× | `candle_core::Tensor::matmul`, _f16 → f16_ | 37.0 GSO/s |
+| `numkong::AttentionPackedMatrix::attention_into`, _e4m3 → f32_ | 32.1 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _i8 → f32_   |  149 GSO/s |       – | –                                          |          – |
 
-> Measured October 15, 2026.
+> Measured November 27, 2026.
+
+### Python
+
+Also benchmarked: `numpy.matmul`.
+
+| NumKong                                  |      Speed | Speedup | Alternative                                                       |      Speed |
+| :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------------- | ---------: |
+| `numkong.attention_packed`, _bf16 → f32_ | 27.4 GSO/s |   0.19× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ |  141 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 27.3 GSO/s |   8.28× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 3.30 GSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 32.0 GSO/s |       – | –                                                                 |          – |
+| `numkong.attention_packed`, _i8 → f32_   |  150 GSO/s |       – | –                                                                 |          – |
+
+> Measured November 27, 2026.
+
+## Apple M5 Pro CPU
+
+### Rust
+
+| NumKong                                                        |     Speed | Speedup | Alternative                                |      Speed |
+| :------------------------------------------------------------- | --------: | ------: | :----------------------------------------- | ---------: |
+| `numkong::AttentionPackedMatrix::attention_into`, _bf16 → f32_ | 795 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _f16 → f32_  | 791 GSO/s |   14.3× | `candle_core::Tensor::matmul`, _f16 → f16_ | 55.3 GSO/s |
+| `numkong::AttentionPackedMatrix::attention_into`, _e4m3 → f32_ | 771 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _i8 → f32_   | 878 GSO/s |       – | –                                          |          – |
+
+> Measured November 27, 2026.
+
+### Python
+
+Also benchmarked: `numpy.matmul`.
+
+| NumKong                                  |     Speed | Speedup | Alternative                                                       |      Speed |
+| :--------------------------------------- | --------: | ------: | :---------------------------------------------------------------- | ---------: |
+| `numkong.attention_packed`, _bf16 → f32_ | 794 GSO/s |   92.3× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 8.60 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 792 GSO/s |   92.2× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 8.59 GSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 769 GSO/s |       – | –                                                                 |          – |
+| `numkong.attention_packed`, _i8 → f32_   | 877 GSO/s |       – | –                                                                 |          – |
+
+> Measured November 27, 2026.
+
+## 188× Nvidia SM120
+
+### Rust
+
+| NumKong                             |       Speed | Speedup | Alternative                     |      Speed |
+| :---------------------------------- | ----------: | ------: | :------------------------------ | ---------: |
+| `nk_attention_packed`, _bf16 → f32_ |   234 TSO/s |   2.85× | `cublasLtMatmul`, _bf16 → bf16_ | 82.0 TSO/s |
+| `nk_attention_packed`, _f16 → f32_  |   227 TSO/s |   2.77× | `cublasLtMatmul`, _f16 → f16_   | 82.0 TSO/s |
+| `nk_attention_packed`, _e4m3 → f32_ | 362 TSO/s ✗ |       – | –                               |          – |
+| `nk_attention_packed`, _i8 → f32_   |   358 TSO/s |       – | –                               |          – |
+
+> Measured November 27, 2026.
 
 ### Python
 
 Also benchmarked: `torch.nn.functional.scaled_dot_product_attention<flash>`, `torch.nn.functional.scaled_dot_product_attention<efficient>`, `cupy.matmul`.
 
-| NumKong                                  |       Speed | Speedup | Alternative                                                              |       Speed |
-| :--------------------------------------- | ----------: | ------: | :----------------------------------------------------------------------- | ----------: |
-| `numkong.attention_packed`, _bf16 → f32_ |   911 TSO/s |   0.74× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 1,224 TSO/s |
-| `numkong.attention_packed`, _f16 → f32_  |   872 TSO/s |   0.73× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 1,198 TSO/s |
-| `numkong.attention_packed`, _e4m3 → f32_ | 981 TSO/s ✗ |       – | –                                                                        |           – |
-| `numkong.attention_packed`, _i8 → f32_   |   826 TSO/s |       – | –                                                                        |           – |
+| NumKong                                  |       Speed | Speedup | Alternative                                                              |     Speed |
+| :--------------------------------------- | ----------: | ------: | :----------------------------------------------------------------------- | --------: |
+| `numkong.attention_packed`, _bf16 → f32_ |   231 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 344 TSO/s |
+| `numkong.attention_packed`, _f16 → f32_  |   224 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 334 TSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 357 TSO/s ✗ |       – | –                                                                        |         – |
+| `numkong.attention_packed`, _i8 → f32_   |   353 TSO/s |       – | –                                                                        |         – |
 
-> Measured October 15, 2026.
+> Measured November 27, 2026.
 
 ## Settings
 
@@ -86,7 +138,7 @@ Also benchmarked: `torch.nn.functional.scaled_dot_product_attention<flash>`, `to
 
 Throughput counts 4 · heads · queries · kv · head_dim scalar operations per call: two matrix products at 2 operations per multiply-add.
 
-## Running
+## Run It
 
 ```bash
 uv run --with numkong,numpy,tabulate,torch attention/bench.py

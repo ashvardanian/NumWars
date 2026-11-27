@@ -4,52 +4,74 @@ ColBERT-style late-interaction scoring benchmarks comparing NumKong against ndar
 
 Speeds are in scalar operations per second: GSO/s.
 Speedup is NumKong's speed over the fastest alternative on the same chip, in the same language, on the same operation and input type.
-A `–` marks a row without an alternative, `✗` a result that failed its check, and `⋯` an alternative not measured on this chip.
+A `–` marks a row without an alternative, `✗` a result that failed its check, and `⋯` a cell not measured on this chip.
 NumKong widens its outputs: bf16 and f16 → f32, f32 → f64.
 
-## Intel Xeon5 Emerald Rapids
+## Intel Xeon6 Granite Rapids
 
 ### Rust
 
-| NumKong                                            |       Speed | Speedup | Alternative                 |      Speed |
-| :------------------------------------------------- | ----------: | ------: | :-------------------------- | ---------: |
-| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  15.0 GSO/s |   0.16× | `ndarray::dot`, _f32 → f32_ | 91.8 GSO/s |
-| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 1,321 GSO/s |       – | –                           |          – |
-| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |  30.9 GSO/s |       – | –                           |          – |
+| NumKong                                            |       Speed | Speedup | Alternative                 |     Speed |
+| :------------------------------------------------- | ----------: | ------: | :-------------------------- | --------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  95.1 GSO/s |   0.64× | `ndarray::dot`, _f32 → f32_ | 150 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 1,271 GSO/s |       – | –                           |         – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |   173 GSO/s |       – | –                           |         – |
 
-> Measured October 14, 2026.
+> Measured November 27, 2026.
 
 ### Python
 
 | NumKong                               |       Speed | Speedup | Alternative                 |     Speed |
 | :------------------------------------ | ----------: | ------: | :-------------------------- | --------: |
-| `numkong.maxsim_packed`, _f32 → f64_  |   110 GSO/s |   0.63× | `numpy.matmul`, _f32 → f32_ | 175 GSO/s |
-| `numkong.maxsim_packed`, _bf16 → f32_ | 1,237 GSO/s |       – | –                           |         – |
-| `numkong.maxsim_packed`, _f16 → f32_  |   194 GSO/s |       – | –                           |         – |
+| `numkong.maxsim_packed`, _f32 → f64_  |   104 GSO/s |   0.74× | `numpy.matmul`, _f32 → f32_ | 141 GSO/s |
+| `numkong.maxsim_packed`, _bf16 → f32_ | 1,138 GSO/s |       – | –                           |         – |
+| `numkong.maxsim_packed`, _f16 → f32_  |   171 GSO/s |       – | –                           |         – |
 
-> Measured October 14, 2026.
+> Measured November 27, 2026.
 
-## Apple M5 Pro
+## AWS Graviton4
 
 ### Rust
 
-| NumKong                                            |       Speed | Speedup | Alternative                 |      Speed |
-| :------------------------------------------------- | ----------: | ------: | :-------------------------- | ---------: |
-| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  | 1,483 GSO/s |   25.4× | `ndarray::dot`, _f32 → f32_ | 58.4 GSO/s |
-| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ |   984 GSO/s |       – | –                           |          – |
-| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |   980 GSO/s |       – | –                           |          – |
+| NumKong                                            |      Speed | Speedup | Alternative                 |      Speed |
+| :------------------------------------------------- | ---------: | ------: | :-------------------------- | ---------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  | 71.9 GSO/s |   1.01× | `ndarray::dot`, _f32 → f32_ | 71.0 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ |  107 GSO/s |       – | –                           |          – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 76.5 GSO/s |       – | –                           |          – |
 
-> Measured March 22, 2026.
+> Measured November 27, 2026.
+
+### Python
+
+| NumKong                               |      Speed | Speedup | Alternative                 |      Speed |
+| :------------------------------------ | ---------: | ------: | :-------------------------- | ---------: |
+| `numkong.maxsim_packed`, _f32 → f64_  | 73.3 GSO/s |   1.03× | `numpy.matmul`, _f32 → f32_ | 70.9 GSO/s |
+| `numkong.maxsim_packed`, _bf16 → f32_ | 97.0 GSO/s |       – | –                           |          – |
+| `numkong.maxsim_packed`, _f16 → f32_  | 76.4 GSO/s |       – | –                           |          – |
+
+> Measured November 27, 2026.
+
+## Apple M5 Pro CPU
+
+### Rust
+
+| NumKong                                            |       Speed | Speedup | Alternative                 |     Speed |
+| :------------------------------------------------- | ----------: | ------: | :-------------------------- | --------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  82.7 GSO/s |   0.76× | `ndarray::dot`, _f32 → f32_ | 109 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 2,056 GSO/s |       – | –                           |         – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 2,062 GSO/s |       – | –                           |         – |
+
+> Measured November 27, 2026.
 
 ### Python
 
 | NumKong                               |       Speed | Speedup | Alternative                 |       Speed |
 | :------------------------------------ | ----------: | ------: | :-------------------------- | ----------: |
-| `numkong.maxsim_packed`, _f32 → f64_  | 2,426 GSO/s |   1.59× | `numpy.matmul`, _f32 → f32_ | 1,526 GSO/s |
-| `numkong.maxsim_packed`, _bf16 → f32_ | 1,236 GSO/s |       – | –                           |           – |
-| `numkong.maxsim_packed`, _f16 → f32_  |   697 GSO/s |       – | –                           |           – |
+| `numkong.maxsim_packed`, _f32 → f64_  |  80.5 GSO/s |  0.059× | `numpy.matmul`, _f32 → f32_ | 1,360 GSO/s |
+| `numkong.maxsim_packed`, _bf16 → f32_ | 1,998 GSO/s |       – | –                           |           – |
+| `numkong.maxsim_packed`, _f16 → f32_  | 1,988 GSO/s |       – | –                           |           – |
 
-> Measured March 22, 2026.
+> Measured November 27, 2026.
 
 ## Run It
 
