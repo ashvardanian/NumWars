@@ -3,6 +3,7 @@
 All-pairs distance matrix benchmarks comparing NumKong packed kernels against ndarray and nalgebra.
 The SYRK rows score one matrix against itself, A × Aᵀ, where NumKong's `*_symmetric` kernels fill the upper triangle.
 In Rust, ndarray and nalgebra compute the full Gram matrix and apply the distance formula to its upper triangle, reading the norms off its diagonal, and a serial `count_ones` loop over 64-bit words is the bit-set baseline.
+In the packed rows the Rust, CuPy and MLX alternatives compute the norms of the query rows inside each call, as NumKong does, and those of the other side beforehand, as NumKong's packing does.
 In Python, SciPy's `pdist` returns the condensed upper triangle without the diagonal, and its Hamming distance is the fraction of differing bits rather than their count.
 Every SYRK row counts only the n(n+1)/2 useful pairs of one triangle times the depth, so a full product earns no credit for the mirrored half.
 The packed rows count all n² pairs times the depth, and the Rust ones derive their GSO/s from Criterion's time per call.
@@ -17,34 +18,34 @@ The Rust ndarray and nalgebra alternatives are named by the matrix product they 
 
 ### Rust
 
-Also benchmarked: `nalgebra::DMatrix::mul`.
+Also benchmarked: `nalgebra::gemm`.
 
-| NumKong                                                    |      Speed | Speedup | Alternative                         |      Speed |
-| :--------------------------------------------------------- | ---------: | ------: | :---------------------------------- | ---------: |
-| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       | 23.9 GSO/s |   0.29× | `ndarray::dot`, _f32 → f32_         | 81.8 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       | 5.02 GSO/s |   0.12× | `ndarray::dot`                      | 40.6 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  624 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  622 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      |  383 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    | 13.3 GSO/s |   0.31× | `ndarray::dot`, _f32 → f32_, A × Aᵀ | 42.8 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    | 5.18 GSO/s |   0.25× | `ndarray::dot`, A × Aᵀ              | 21.0 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     |  290 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     |  299 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   |  167 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     | 25.2 GSO/s |   0.30× | `ndarray::dot`, _f32 → f32_         | 84.1 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     | 5.23 GSO/s |   0.13× | `ndarray::dot`                      | 40.9 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  672 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  673 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    |  382 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  | 13.6 GSO/s |   0.32× | `ndarray::dot`, _f32 → f32_, A × Aᵀ | 43.0 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  | 5.22 GSO/s |   0.25× | `ndarray::dot`, A × Aᵀ              | 21.3 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   |  304 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   |  284 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ |  168 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        |  552 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  399 GSO/s |   1.20× | `baseline_hammings_symmetric`       |  334 GSO/s |
-| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  552 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |  354 GSO/s |   1.95× | `baseline_jaccards_symmetric`       |  181 GSO/s |
+| NumKong                                                    |      Speed | Speedup | Alternative                                             |      Speed |
+| :--------------------------------------------------------- | ---------: | ------: | :------------------------------------------------------ | ---------: |
+| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       | 23.9 GSO/s |   0.30× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 80.0 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       | 5.02 GSO/s |   0.12× | `ndarray::linalg::general_mat_mul`                      | 42.2 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  624 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  622 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      |  383 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    | 13.3 GSO/s |   0.32× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 41.7 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    | 5.18 GSO/s |   0.24× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 21.6 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     |  290 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     |  299 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   |  167 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     | 25.2 GSO/s |   0.32× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 79.0 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     | 5.23 GSO/s |   0.13× | `ndarray::linalg::general_mat_mul`                      | 41.7 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  672 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  673 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    |  382 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  | 13.6 GSO/s |   0.31× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 44.1 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  | 5.22 GSO/s |   0.24× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 21.8 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   |  304 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   |  284 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ |  168 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        |  552 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  399 GSO/s |   1.20× | `baseline_hammings_symmetric`                           |  334 GSO/s |
+| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  552 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |  354 GSO/s |   1.95× | `baseline_jaccards_symmetric`                           |  181 GSO/s |
 
 > Measured November 27, 2026.
 
@@ -77,32 +78,32 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 
 ### Rust
 
-| NumKong                                                    |      Speed | Speedup | Alternative                                   |      Speed |
-| :--------------------------------------------------------- | ---------: | ------: | :-------------------------------------------- | ---------: |
-| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       | 10.2 GSO/s |   0.29× | `nalgebra::DMatrix::mul`, _f32 → f32_         | 35.9 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       | 1.29 GSO/s |  0.074× | `ndarray::dot`                                | 17.4 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  125 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  127 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      | 61.8 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    | 5.27 GSO/s |   0.27× | `nalgebra::DMatrix::mul`, _f32 → f32_, A × Aᵀ | 19.3 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    | 1.30 GSO/s |   0.15× | `nalgebra::DMatrix::mul`, A × Aᵀ              | 8.91 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     | 40.6 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     | 40.7 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   | 20.4 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     | 10.3 GSO/s |   0.29× | `ndarray::dot`, _f32 → f32_                   | 35.7 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     | 1.29 GSO/s |  0.075× | `ndarray::dot`                                | 17.3 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  131 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  131 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    | 63.1 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  | 5.28 GSO/s |   0.27× | `nalgebra::DMatrix::mul`, _f32 → f32_, A × Aᵀ | 19.5 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  | 1.30 GSO/s |   0.15× | `ndarray::dot`, A × Aᵀ                        | 8.71 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   | 41.2 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   | 41.1 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ | 20.5 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        |  273 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  218 GSO/s |   1.03× | `baseline_hammings_symmetric`                 |  212 GSO/s |
-| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  255 GSO/s |       – | –                                             |          – |
-| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |  211 GSO/s |   1.85× | `baseline_jaccards_symmetric`                 |  114 GSO/s |
+| NumKong                                                    |      Speed | Speedup | Alternative                                     |      Speed |
+| :--------------------------------------------------------- | ---------: | ------: | :---------------------------------------------- | ---------: |
+| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       | 10.2 GSO/s |   0.31× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 33.6 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       | 1.29 GSO/s |  0.084× | `ndarray::linalg::general_mat_mul`              | 15.4 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  125 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  127 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      | 61.8 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    | 5.27 GSO/s |   0.31× | `nalgebra::gemm`, _f32 → f32_, A × Aᵀ           | 17.3 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    | 1.30 GSO/s |   0.17× | `ndarray::linalg::general_mat_mul`, A × Aᵀ      | 7.83 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     | 40.6 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     | 40.7 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   | 20.4 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     | 10.3 GSO/s |   0.31× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 33.4 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     | 1.29 GSO/s |  0.081× | `ndarray::linalg::general_mat_mul`              | 16.0 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  131 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  131 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    | 63.1 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  | 5.28 GSO/s |   0.30× | `nalgebra::gemm`, _f32 → f32_, A × Aᵀ           | 17.6 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  | 1.30 GSO/s |   0.16× | `ndarray::linalg::general_mat_mul`, A × Aᵀ      | 8.25 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   | 41.2 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   | 41.1 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ | 20.5 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        |  273 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  218 GSO/s |   1.03× | `baseline_hammings_symmetric`                   |  212 GSO/s |
+| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  255 GSO/s |       – | –                                               |          – |
+| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |  211 GSO/s |   1.85× | `baseline_jaccards_symmetric`                   |  114 GSO/s |
 
 > Measured November 27, 2026.
 
@@ -135,34 +136,34 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 
 ### Rust
 
-Also benchmarked: `nalgebra::DMatrix::mul`.
+Also benchmarked: `nalgebra::gemm`.
 
-| NumKong                                                    |        Speed | Speedup | Alternative                         |      Speed |
-| :--------------------------------------------------------- | -----------: | ------: | :---------------------------------- | ---------: |
-| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       |   93.4 GSO/s |   1.61× | `ndarray::dot`, _f32 → f32_         | 57.9 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       |   9.88 GSO/s |   0.33× | `ndarray::dot`                      | 29.9 GSO/s |
-| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  1,016 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  1,078 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      |    855 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    |   41.4 GSO/s |   1.41× | `ndarray::dot`, _f32 → f32_, A × Aᵀ | 29.4 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    |   4.83 GSO/s |   0.32× | `ndarray::dot`, A × Aᵀ              | 15.2 GSO/s |
-| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     |    886 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     |    934 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   |    586 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     |    118 GSO/s |   2.04× | `ndarray::dot`, _f32 → f32_         | 57.7 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     |   10.2 GSO/s |   0.34× | `ndarray::dot`                      | 30.0 GSO/s |
-| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  1,283 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  1,281 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    |    745 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  |   46.2 GSO/s |   1.53× | `ndarray::dot`, _f32 → f32_, A × Aᵀ | 30.2 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  |   4.89 GSO/s |   0.32× | `ndarray::dot`, A × Aᵀ              | 15.2 GSO/s |
-| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   |  1,042 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   |  1,041 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ |    538 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        | 12,468 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  6,813 GSO/s |   18.6× | `baseline_hammings_symmetric`       |  366 GSO/s |
-| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  2,528 GSO/s |       – | –                                   |          – |
-| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |    483 GSO/s |   2.70× | `baseline_jaccards_symmetric`       |  179 GSO/s |
+| NumKong                                                    |        Speed | Speedup | Alternative                                             |      Speed |
+| :--------------------------------------------------------- | -----------: | ------: | :------------------------------------------------------ | ---------: |
+| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       |   93.4 GSO/s |   1.64× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 56.8 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       |   9.88 GSO/s |   0.33× | `ndarray::linalg::general_mat_mul`                      | 29.9 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  1,016 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  1,078 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      |    855 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    |   41.4 GSO/s |   1.40× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 29.5 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    |   4.83 GSO/s |   0.32× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 15.1 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     |    886 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     |    934 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   |    586 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     |    118 GSO/s |   2.07× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 56.8 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     |   10.2 GSO/s |   0.34× | `ndarray::linalg::general_mat_mul`                      | 29.7 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  1,283 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  1,281 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    |    745 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  |   46.2 GSO/s |   1.54× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 30.1 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  |   4.89 GSO/s |   0.32× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 15.2 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   |  1,042 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   |  1,041 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ |    538 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        | 12,468 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  6,813 GSO/s |   18.6× | `baseline_hammings_symmetric`                           |  366 GSO/s |
+| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  2,528 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |    483 GSO/s |   2.70× | `baseline_jaccards_symmetric`                           |  179 GSO/s |
 
 > Measured November 27, 2026.
 
@@ -197,52 +198,52 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 
 | NumKong                                 |        Speed | Speedup | Alternative                           |      Speed |
 | :-------------------------------------- | -----------: | ------: | :------------------------------------ | ---------: |
-| `nk_angulars_packed`, _i8 → f32_        |   36.3 TSO/s |   0.26× | `cublasLtMatmul`                      |  142 TSO/s |
+| `nk_angulars_packed`, _i8 → f32_        |   36.3 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _u8 → f32_        |   53.4 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _bf16 → f32_      |    140 TSO/s |   1.31× | `cublasLtMatmul`                      |  107 TSO/s |
-| `nk_angulars_packed`, _f16 → f32_       |    137 TSO/s |   1.29× | `cublasLtMatmul`                      |  106 TSO/s |
-| `nk_angulars_packed`, _f32 → f64_       |   0.69 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.1 TSO/s |
-| `nk_angulars_packed`, _f64 → f64_       | 0.0763 TSO/s |  0.096× | `cublasLtMatmul`                      | 0.79 TSO/s |
-| `nk_angulars_packed`, _e4m3 → f32_      |    205 TSO/s |   1.45× | `cublasLtMatmul`                      |  142 TSO/s |
+| `nk_angulars_packed`, _bf16 → f32_      |    140 TSO/s |   1.27× | `cublasLtMatmul`                      |  110 TSO/s |
+| `nk_angulars_packed`, _f16 → f32_       |    137 TSO/s |   1.25× | `cublasLtMatmul`                      |  109 TSO/s |
+| `nk_angulars_packed`, _f32 → f64_       |   0.69 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.3 TSO/s |
+| `nk_angulars_packed`, _f64 → f64_       | 0.0763 TSO/s |  0.097× | `cublasLtMatmul`                      | 0.79 TSO/s |
+| `nk_angulars_packed`, _e4m3 → f32_      |    205 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _e5m2 → f32_      |    226 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _e2m3 → f32_      |    224 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _e3m2 → f32_      |    221 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _e2m1 → f32_      |    342 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _i4 → f32_        |   36.8 TSO/s |       – | –                                     |          – |
 | `nk_angulars_packed`, _u4 → f32_        |   54.8 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _i8 → f32_     |   34.2 TSO/s |   0.48× | `cublasLtMatmul`, A × Aᵀ              | 71.2 TSO/s |
+| `nk_angulars_symmetric`, _i8 → f32_     |   34.2 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _u8 → f32_     |   50.0 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _bf16 → f32_   |    129 TSO/s |   2.35× | `cublasLtMatmul`, A × Aᵀ              | 54.7 TSO/s |
-| `nk_angulars_symmetric`, _f16 → f32_    |    125 TSO/s |   2.32× | `cublasLtMatmul`, A × Aᵀ              | 54.0 TSO/s |
-| `nk_angulars_symmetric`, _f32 → f64_    |   0.61 TSO/s |  0.046× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 13.1 TSO/s |
-| `nk_angulars_symmetric`, _f64 → f64_    | 0.0727 TSO/s |   0.19× | `cublasLtMatmul`, A × Aᵀ              | 0.38 TSO/s |
-| `nk_angulars_symmetric`, _e4m3 → f32_   |    162 TSO/s |   2.27× | `cublasLtMatmul`, A × Aᵀ              | 71.7 TSO/s |
+| `nk_angulars_symmetric`, _bf16 → f32_   |    129 TSO/s |   2.22× | `cublasLtMatmul`, A × Aᵀ              | 57.9 TSO/s |
+| `nk_angulars_symmetric`, _f16 → f32_    |    125 TSO/s |   2.20× | `cublasLtMatmul`, A × Aᵀ              | 57.0 TSO/s |
+| `nk_angulars_symmetric`, _f32 → f64_    |   0.61 TSO/s |  0.046× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 13.2 TSO/s |
+| `nk_angulars_symmetric`, _f64 → f64_    | 0.0727 TSO/s |   0.18× | `cublasLtMatmul`, A × Aᵀ              | 0.39 TSO/s |
+| `nk_angulars_symmetric`, _e4m3 → f32_   |    162 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _e5m2 → f32_   |    200 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _e2m3 → f32_   |    192 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _e3m2 → f32_   |    188 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _e2m1 → f32_   |    311 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _i4 → f32_     |   35.0 TSO/s |       – | –                                     |          – |
 | `nk_angulars_symmetric`, _u4 → f32_     |   51.7 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _i8 → f32_      |   96.4 TSO/s |   1.39× | `cublasLtMatmul`                      | 69.2 TSO/s |
+| `nk_euclideans_packed`, _i8 → f32_      |   96.4 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _u8 → f32_      |   96.6 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _bf16 → f32_    |    142 TSO/s |   2.37× | `cublasLtMatmul`                      | 59.8 TSO/s |
-| `nk_euclideans_packed`, _f16 → f32_     |    139 TSO/s |   2.33× | `cublasLtMatmul`                      | 59.4 TSO/s |
-| `nk_euclideans_packed`, _f32 → f64_     |   0.69 TSO/s |  0.031× | `cublasLtMatmul`, _f32 → f32_         | 21.9 TSO/s |
-| `nk_euclideans_packed`, _f64 → f64_     | 0.0761 TSO/s |  0.099× | `cublasLtMatmul`                      | 0.77 TSO/s |
-| `nk_euclideans_packed`, _e4m3 → f32_    |    211 TSO/s |   3.05× | `cublasLtMatmul`                      | 69.2 TSO/s |
+| `nk_euclideans_packed`, _bf16 → f32_    |    142 TSO/s |   1.29× | `cublasLtMatmul`                      |  110 TSO/s |
+| `nk_euclideans_packed`, _f16 → f32_     |    139 TSO/s |   1.27× | `cublasLtMatmul`                      |  109 TSO/s |
+| `nk_euclideans_packed`, _f32 → f64_     |   0.69 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.3 TSO/s |
+| `nk_euclideans_packed`, _f64 → f64_     | 0.0761 TSO/s |  0.096× | `cublasLtMatmul`                      | 0.79 TSO/s |
+| `nk_euclideans_packed`, _e4m3 → f32_    |    211 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _e5m2 → f32_    |    231 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _e2m3 → f32_    |    232 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _e3m2 → f32_    |    228 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _e2m1 → f32_    |    358 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _i4 → f32_      |    102 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_packed`, _u4 → f32_      |    103 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_symmetric`, _i8 → f32_   |   88.0 TSO/s |   2.56× | `cublasLtMatmul`, A × Aᵀ              | 34.4 TSO/s |
+| `nk_euclideans_symmetric`, _i8 → f32_   |   88.0 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _u8 → f32_   |   88.1 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_symmetric`, _bf16 → f32_ |    131 TSO/s |   4.31× | `cublasLtMatmul`, A × Aᵀ              | 30.3 TSO/s |
-| `nk_euclideans_symmetric`, _f16 → f32_  |    128 TSO/s |   4.25× | `cublasLtMatmul`, A × Aᵀ              | 30.1 TSO/s |
-| `nk_euclideans_symmetric`, _f32 → f64_  |   0.61 TSO/s |  0.056× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 11.0 TSO/s |
-| `nk_euclideans_symmetric`, _f64 → f64_  | 0.0720 TSO/s |   0.19× | `cublasLtMatmul`, A × Aᵀ              | 0.38 TSO/s |
-| `nk_euclideans_symmetric`, _e4m3 → f32_ |    166 TSO/s |   4.79× | `cublasLtMatmul`, A × Aᵀ              | 34.7 TSO/s |
+| `nk_euclideans_symmetric`, _bf16 → f32_ |    131 TSO/s |   2.26× | `cublasLtMatmul`, A × Aᵀ              | 57.7 TSO/s |
+| `nk_euclideans_symmetric`, _f16 → f32_  |    128 TSO/s |   2.25× | `cublasLtMatmul`, A × Aᵀ              | 56.8 TSO/s |
+| `nk_euclideans_symmetric`, _f32 → f64_  |   0.61 TSO/s |  0.046× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 13.2 TSO/s |
+| `nk_euclideans_symmetric`, _f64 → f64_  | 0.0720 TSO/s |   0.18× | `cublasLtMatmul`, A × Aᵀ              | 0.39 TSO/s |
+| `nk_euclideans_symmetric`, _e4m3 → f32_ |    166 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _e5m2 → f32_ |    204 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _e2m3 → f32_ |    197 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _e3m2 → f32_ |    192 TSO/s |       – | –                                     |          – |
@@ -258,10 +259,10 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 | :------------------------------------------- | -----------: | ------: | :--------------------------------- | ---------: |
 | `numkong.angulars_packed`, _i8 → f32_        |   36.2 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_packed`, _u8 → f32_        |   53.4 TSO/s |       – | –                                  |          – |
-| `numkong.angulars_packed`, _bf16 → f32_      |    140 TSO/s |   1.13× | `cupy.matmul`                      |  124 TSO/s |
-| `numkong.angulars_packed`, _f16 → f32_       |    137 TSO/s |   1.11× | `cupy.matmul`                      |  124 TSO/s |
+| `numkong.angulars_packed`, _bf16 → f32_      |    140 TSO/s |   1.17× | `cupy.matmul`                      |  119 TSO/s |
+| `numkong.angulars_packed`, _f16 → f32_       |    137 TSO/s |   1.15× | `cupy.matmul`                      |  119 TSO/s |
 | `numkong.angulars_packed`, _f32 → f64_       |   0.69 TSO/s |  0.026× | `cupy.matmul`, _f32 → f32_         | 26.3 TSO/s |
-| `numkong.angulars_packed`, _f64 → f64_       | 0.0763 TSO/s |  0.097× | `cupy.matmul`                      | 0.79 TSO/s |
+| `numkong.angulars_packed`, _f64 → f64_       | 0.0763 TSO/s |  0.099× | `cupy.matmul`                      | 0.77 TSO/s |
 | `numkong.angulars_packed`, _e4m3 → f32_      |    205 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_packed`, _e5m2 → f32_      |    226 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_packed`, _e2m1 → f32_      |    342 TSO/s |       – | –                                  |          – |
@@ -269,10 +270,10 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 | `numkong.angulars_packed`, _u4 → f32_        |   54.8 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_symmetric`, _i8 → f32_     |   34.2 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_symmetric`, _u8 → f32_     |   49.9 TSO/s |       – | –                                  |          – |
-| `numkong.angulars_symmetric`, _bf16 → f32_   |    128 TSO/s |   2.08× | `cupy.matmul`, A × Aᵀ              | 61.6 TSO/s |
-| `numkong.angulars_symmetric`, _f16 → f32_    |    126 TSO/s |   2.05× | `cupy.matmul`, A × Aᵀ              | 61.5 TSO/s |
-| `numkong.angulars_symmetric`, _f32 → f64_    |   0.61 TSO/s |  0.046× | `cupy.matmul`, _f32 → f32_, A × Aᵀ | 13.1 TSO/s |
-| `numkong.angulars_symmetric`, _f64 → f64_    | 0.0737 TSO/s |   0.19× | `cupy.matmul`, A × Aᵀ              | 0.40 TSO/s |
+| `numkong.angulars_symmetric`, _bf16 → f32_   |    128 TSO/s |   2.15× | `cupy.matmul`, A × Aᵀ              | 59.6 TSO/s |
+| `numkong.angulars_symmetric`, _f16 → f32_    |    126 TSO/s |   2.12× | `cupy.matmul`, A × Aᵀ              | 59.5 TSO/s |
+| `numkong.angulars_symmetric`, _f32 → f64_    |   0.61 TSO/s |  0.046× | `cupy.matmul`, _f32 → f32_, A × Aᵀ | 13.2 TSO/s |
+| `numkong.angulars_symmetric`, _f64 → f64_    | 0.0737 TSO/s |   0.19× | `cupy.matmul`, A × Aᵀ              | 0.39 TSO/s |
 | `numkong.angulars_symmetric`, _e4m3 → f32_   |    162 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_symmetric`, _e5m2 → f32_   |    199 TSO/s |       – | –                                  |          – |
 | `numkong.angulars_symmetric`, _e2m1 → f32_   |    310 TSO/s |       – | –                                  |          – |
@@ -280,8 +281,8 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 | `numkong.angulars_symmetric`, _u4 → f32_     |   51.6 TSO/s |       – | –                                  |          – |
 | `numkong.euclideans_packed`, _i8 → f32_      |   96.4 TSO/s |       – | –                                  |          – |
 | `numkong.euclideans_packed`, _u8 → f32_      |   96.5 TSO/s |       – | –                                  |          – |
-| `numkong.euclideans_packed`, _bf16 → f32_    |    142 TSO/s |   1.15× | `cupy.matmul`                      |  123 TSO/s |
-| `numkong.euclideans_packed`, _f16 → f32_     |    139 TSO/s |   1.13× | `cupy.matmul`                      |  123 TSO/s |
+| `numkong.euclideans_packed`, _bf16 → f32_    |    142 TSO/s |   1.19× | `cupy.matmul`                      |  119 TSO/s |
+| `numkong.euclideans_packed`, _f16 → f32_     |    139 TSO/s |   1.17× | `cupy.matmul`                      |  119 TSO/s |
 | `numkong.euclideans_packed`, _f32 → f64_     |   0.69 TSO/s |  0.026× | `cupy.matmul`, _f32 → f32_         | 26.1 TSO/s |
 | `numkong.euclideans_packed`, _f64 → f64_     | 0.0763 TSO/s |  0.097× | `cupy.matmul`                      | 0.79 TSO/s |
 | `numkong.euclideans_packed`, _e4m3 → f32_    |    210 TSO/s |       – | –                                  |          – |
@@ -291,9 +292,9 @@ Also benchmarked: `nalgebra::DMatrix::mul`.
 | `numkong.euclideans_packed`, _u4 → f32_      |    103 TSO/s |       – | –                                  |          – |
 | `numkong.euclideans_symmetric`, _i8 → f32_   |   88.0 TSO/s |       – | –                                  |          – |
 | `numkong.euclideans_symmetric`, _u8 → f32_   |   88.2 TSO/s |       – | –                                  |          – |
-| `numkong.euclideans_symmetric`, _bf16 → f32_ |    130 TSO/s |   2.11× | `cupy.matmul`, A × Aᵀ              | 61.8 TSO/s |
-| `numkong.euclideans_symmetric`, _f16 → f32_  |    128 TSO/s |   2.07× | `cupy.matmul`, A × Aᵀ              | 61.5 TSO/s |
-| `numkong.euclideans_symmetric`, _f32 → f64_  |   0.61 TSO/s |  0.046× | `cupy.matmul`, _f32 → f32_, A × Aᵀ | 13.1 TSO/s |
+| `numkong.euclideans_symmetric`, _bf16 → f32_ |    130 TSO/s |   2.19× | `cupy.matmul`, A × Aᵀ              | 59.6 TSO/s |
+| `numkong.euclideans_symmetric`, _f16 → f32_  |    128 TSO/s |   2.15× | `cupy.matmul`, A × Aᵀ              | 59.4 TSO/s |
+| `numkong.euclideans_symmetric`, _f32 → f64_  |   0.61 TSO/s |  0.047× | `cupy.matmul`, _f32 → f32_, A × Aᵀ | 13.1 TSO/s |
 | `numkong.euclideans_symmetric`, _f64 → f64_  | 0.0738 TSO/s |   0.19× | `cupy.matmul`, A × Aᵀ              | 0.39 TSO/s |
 | `numkong.euclideans_symmetric`, _e4m3 → f32_ |    166 TSO/s |       – | –                                  |          – |
 | `numkong.euclideans_symmetric`, _e5m2 → f32_ |    204 TSO/s |       – | –                                  |          – |

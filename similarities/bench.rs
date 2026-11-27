@@ -212,13 +212,18 @@ impl RunNdarrayAngulars for f32 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], data_b: &[f32], bs: usize, dim: usize) {
         let matrix_a = Array2::<f32>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
         let matrix_b = Array2::<f32>::from_shape_vec((bs, dim), data_b.to_vec()).expect("Failed to create B");
-        let norms_a: Vec<f32> = matrix_a.rows().into_iter().map(|row| row.dot(&row).sqrt()).collect();
         let norms_b: Vec<f32> = matrix_b.rows().into_iter().map(|row| row.dot(&row).sqrt()).collect();
+        let mut norms_a = vec![0f32; bs];
+        let mut scores = Array2::<f32>::zeros((bs, bs));
         let mut output = Array2::<f32>::zeros((bs, bs));
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let scores = matrix_a.dot(&matrix_b.t());
+                norms_a
+                    .iter_mut()
+                    .zip(matrix_a.rows())
+                    .for_each(|(norm, row)| *norm = row.dot(&row).sqrt());
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_b.t(), 0.0, &mut scores);
                 for i in 0..bs {
                     for j in 0..bs {
                         output[(i, j)] = 1.0 - scores[(i, j)] / (norms_a[i] * norms_b[j]);
@@ -231,11 +236,13 @@ impl RunNdarrayAngulars for f32 {
 
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], bs: usize, dim: usize) {
         let matrix_a = Array2::<f32>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
+        let mut gram = Array2::<f32>::zeros((bs, bs));
         let mut output = vec![0.0f32; bs * bs];
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                angulars_from_gram(&matrix_a.dot(&matrix_a.t()), bs, &mut output);
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_a.t(), 0.0, &mut gram);
+                angulars_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -246,13 +253,18 @@ impl RunNdarrayAngulars for f64 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], data_b: &[f64], bs: usize, dim: usize) {
         let matrix_a = Array2::<f64>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
         let matrix_b = Array2::<f64>::from_shape_vec((bs, dim), data_b.to_vec()).expect("Failed to create B");
-        let norms_a: Vec<f64> = matrix_a.rows().into_iter().map(|row| row.dot(&row).sqrt()).collect();
         let norms_b: Vec<f64> = matrix_b.rows().into_iter().map(|row| row.dot(&row).sqrt()).collect();
+        let mut norms_a = vec![0f64; bs];
+        let mut scores = Array2::<f64>::zeros((bs, bs));
         let mut output = Array2::<f64>::zeros((bs, bs));
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let scores = matrix_a.dot(&matrix_b.t());
+                norms_a
+                    .iter_mut()
+                    .zip(matrix_a.rows())
+                    .for_each(|(norm, row)| *norm = row.dot(&row).sqrt());
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_b.t(), 0.0, &mut scores);
                 for i in 0..bs {
                     for j in 0..bs {
                         output[(i, j)] = 1.0 - scores[(i, j)] / (norms_a[i] * norms_b[j]);
@@ -265,11 +277,13 @@ impl RunNdarrayAngulars for f64 {
 
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], bs: usize, dim: usize) {
         let matrix_a = Array2::<f64>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
+        let mut gram = Array2::<f64>::zeros((bs, bs));
         let mut output = vec![0.0f64; bs * bs];
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                angulars_from_gram(&matrix_a.dot(&matrix_a.t()), bs, &mut output);
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_a.t(), 0.0, &mut gram);
+                angulars_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -290,13 +304,18 @@ impl RunNalgebraAngulars for f32 {
         let matrix_a = DMatrix::<f32>::from_row_slice(bs, dim, data_a);
         let matrix_b = DMatrix::<f32>::from_row_slice(bs, dim, data_b);
         let matrix_b_t = matrix_b.transpose();
-        let norms_a: Vec<f32> = (0..bs).map(|i| matrix_a.row(i).norm()).collect();
         let norms_b: Vec<f32> = (0..bs).map(|i| matrix_b.row(i).norm()).collect();
+        let mut norms_a = vec![0f32; bs];
+        let mut scores = DMatrix::<f32>::zeros(bs, bs);
         let mut output = DMatrix::<f32>::zeros(bs, bs);
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                let scores = &matrix_a * &matrix_b_t;
+                norms_a
+                    .iter_mut()
+                    .zip(matrix_a.row_iter())
+                    .for_each(|(norm, row)| *norm = row.norm());
+                scores.gemm(1.0, &matrix_a, &matrix_b_t, 0.0);
                 for i in 0..bs {
                     for j in 0..bs {
                         output[(i, j)] = 1.0 - scores[(i, j)] / (norms_a[i] * norms_b[j]);
@@ -310,11 +329,13 @@ impl RunNalgebraAngulars for f32 {
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], bs: usize, dim: usize) {
         let matrix_a = DMatrix::<f32>::from_row_slice(bs, dim, data_a);
         let matrix_a_t = matrix_a.transpose();
+        let mut gram = DMatrix::<f32>::zeros(bs, bs);
         let mut output = vec![0.0f32; bs * bs];
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                angulars_from_gram(&(&matrix_a * &matrix_a_t), bs, &mut output);
+                gram.gemm(1.0, &matrix_a, &matrix_a_t, 0.0);
+                angulars_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -326,13 +347,18 @@ impl RunNalgebraAngulars for f64 {
         let matrix_a = DMatrix::<f64>::from_row_slice(bs, dim, data_a);
         let matrix_b = DMatrix::<f64>::from_row_slice(bs, dim, data_b);
         let matrix_b_t = matrix_b.transpose();
-        let norms_a: Vec<f64> = (0..bs).map(|i| matrix_a.row(i).norm()).collect();
         let norms_b: Vec<f64> = (0..bs).map(|i| matrix_b.row(i).norm()).collect();
+        let mut norms_a = vec![0f64; bs];
+        let mut scores = DMatrix::<f64>::zeros(bs, bs);
         let mut output = DMatrix::<f64>::zeros(bs, bs);
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                let scores = &matrix_a * &matrix_b_t;
+                norms_a
+                    .iter_mut()
+                    .zip(matrix_a.row_iter())
+                    .for_each(|(norm, row)| *norm = row.norm());
+                scores.gemm(1.0, &matrix_a, &matrix_b_t, 0.0);
                 for i in 0..bs {
                     for j in 0..bs {
                         output[(i, j)] = 1.0 - scores[(i, j)] / (norms_a[i] * norms_b[j]);
@@ -346,11 +372,13 @@ impl RunNalgebraAngulars for f64 {
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], bs: usize, dim: usize) {
         let matrix_a = DMatrix::<f64>::from_row_slice(bs, dim, data_a);
         let matrix_a_t = matrix_a.transpose();
+        let mut gram = DMatrix::<f64>::zeros(bs, bs);
         let mut output = vec![0.0f64; bs * bs];
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                angulars_from_gram(&(&matrix_a * &matrix_a_t), bs, &mut output);
+                gram.gemm(1.0, &matrix_a, &matrix_a_t, 0.0);
+                angulars_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -441,13 +469,18 @@ impl RunNdarrayEuclideans for f32 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], data_b: &[f32], bs: usize, dim: usize) {
         let matrix_a = Array2::<f32>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
         let matrix_b = Array2::<f32>::from_shape_vec((bs, dim), data_b.to_vec()).expect("Failed to create B");
-        let norms_a_sq: Vec<f32> = matrix_a.rows().into_iter().map(|row| row.dot(&row)).collect();
         let norms_b_sq: Vec<f32> = matrix_b.rows().into_iter().map(|row| row.dot(&row)).collect();
+        let mut norms_a_sq = vec![0f32; bs];
+        let mut scores = Array2::<f32>::zeros((bs, bs));
         let mut output = Array2::<f32>::zeros((bs, bs));
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let scores = matrix_a.dot(&matrix_b.t());
+                norms_a_sq
+                    .iter_mut()
+                    .zip(matrix_a.rows())
+                    .for_each(|(norm, row)| *norm = row.dot(&row));
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_b.t(), 0.0, &mut scores);
                 for i in 0..bs {
                     for j in 0..bs {
                         let sq = (norms_a_sq[i] + norms_b_sq[j] - 2.0 * scores[(i, j)]).max(0.0);
@@ -461,11 +494,13 @@ impl RunNdarrayEuclideans for f32 {
 
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], bs: usize, dim: usize) {
         let matrix_a = Array2::<f32>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
+        let mut gram = Array2::<f32>::zeros((bs, bs));
         let mut output = vec![0.0f32; bs * bs];
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                euclideans_from_gram(&matrix_a.dot(&matrix_a.t()), bs, &mut output);
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_a.t(), 0.0, &mut gram);
+                euclideans_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -476,13 +511,18 @@ impl RunNdarrayEuclideans for f64 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], data_b: &[f64], bs: usize, dim: usize) {
         let matrix_a = Array2::<f64>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
         let matrix_b = Array2::<f64>::from_shape_vec((bs, dim), data_b.to_vec()).expect("Failed to create B");
-        let norms_a_sq: Vec<f64> = matrix_a.rows().into_iter().map(|row| row.dot(&row)).collect();
         let norms_b_sq: Vec<f64> = matrix_b.rows().into_iter().map(|row| row.dot(&row)).collect();
+        let mut norms_a_sq = vec![0f64; bs];
+        let mut scores = Array2::<f64>::zeros((bs, bs));
         let mut output = Array2::<f64>::zeros((bs, bs));
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let scores = matrix_a.dot(&matrix_b.t());
+                norms_a_sq
+                    .iter_mut()
+                    .zip(matrix_a.rows())
+                    .for_each(|(norm, row)| *norm = row.dot(&row));
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_b.t(), 0.0, &mut scores);
                 for i in 0..bs {
                     for j in 0..bs {
                         let sq = (norms_a_sq[i] + norms_b_sq[j] - 2.0 * scores[(i, j)]).max(0.0);
@@ -496,11 +536,13 @@ impl RunNdarrayEuclideans for f64 {
 
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], bs: usize, dim: usize) {
         let matrix_a = Array2::<f64>::from_shape_vec((bs, dim), data_a.to_vec()).expect("Failed to create A");
+        let mut gram = Array2::<f64>::zeros((bs, bs));
         let mut output = vec![0.0f64; bs * bs];
 
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                euclideans_from_gram(&matrix_a.dot(&matrix_a.t()), bs, &mut output);
+                ndarray::linalg::general_mat_mul(1.0, &matrix_a, &matrix_a.t(), 0.0, &mut gram);
+                euclideans_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -521,13 +563,18 @@ impl RunNalgebraEuclideans for f32 {
         let matrix_a = DMatrix::<f32>::from_row_slice(bs, dim, data_a);
         let matrix_b = DMatrix::<f32>::from_row_slice(bs, dim, data_b);
         let matrix_b_t = matrix_b.transpose();
-        let norms_a_sq: Vec<f32> = (0..bs).map(|i| matrix_a.row(i).dot(&matrix_a.row(i))).collect();
         let norms_b_sq: Vec<f32> = (0..bs).map(|i| matrix_b.row(i).dot(&matrix_b.row(i))).collect();
+        let mut norms_a_sq = vec![0f32; bs];
+        let mut scores = DMatrix::<f32>::zeros(bs, bs);
         let mut output = DMatrix::<f32>::zeros(bs, bs);
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                let scores = &matrix_a * &matrix_b_t;
+                norms_a_sq
+                    .iter_mut()
+                    .zip(matrix_a.row_iter())
+                    .for_each(|(norm, row)| *norm = row.dot(&row));
+                scores.gemm(1.0, &matrix_a, &matrix_b_t, 0.0);
                 for i in 0..bs {
                     for j in 0..bs {
                         let sq = (norms_a_sq[i] + norms_b_sq[j] - 2.0 * scores[(i, j)]).max(0.0);
@@ -542,11 +589,13 @@ impl RunNalgebraEuclideans for f32 {
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f32], bs: usize, dim: usize) {
         let matrix_a = DMatrix::<f32>::from_row_slice(bs, dim, data_a);
         let matrix_a_t = matrix_a.transpose();
+        let mut gram = DMatrix::<f32>::zeros(bs, bs);
         let mut output = vec![0.0f32; bs * bs];
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                euclideans_from_gram(&(&matrix_a * &matrix_a_t), bs, &mut output);
+                gram.gemm(1.0, &matrix_a, &matrix_a_t, 0.0);
+                euclideans_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -558,13 +607,18 @@ impl RunNalgebraEuclideans for f64 {
         let matrix_a = DMatrix::<f64>::from_row_slice(bs, dim, data_a);
         let matrix_b = DMatrix::<f64>::from_row_slice(bs, dim, data_b);
         let matrix_b_t = matrix_b.transpose();
-        let norms_a_sq: Vec<f64> = (0..bs).map(|i| matrix_a.row(i).dot(&matrix_a.row(i))).collect();
         let norms_b_sq: Vec<f64> = (0..bs).map(|i| matrix_b.row(i).dot(&matrix_b.row(i))).collect();
+        let mut norms_a_sq = vec![0f64; bs];
+        let mut scores = DMatrix::<f64>::zeros(bs, bs);
         let mut output = DMatrix::<f64>::zeros(bs, bs);
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                let scores = &matrix_a * &matrix_b_t;
+                norms_a_sq
+                    .iter_mut()
+                    .zip(matrix_a.row_iter())
+                    .for_each(|(norm, row)| *norm = row.dot(&row));
+                scores.gemm(1.0, &matrix_a, &matrix_b_t, 0.0);
                 for i in 0..bs {
                     for j in 0..bs {
                         let sq = (norms_a_sq[i] + norms_b_sq[j] - 2.0 * scores[(i, j)]).max(0.0);
@@ -579,11 +633,13 @@ impl RunNalgebraEuclideans for f64 {
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, data_a: &[f64], bs: usize, dim: usize) {
         let matrix_a = DMatrix::<f64>::from_row_slice(bs, dim, data_a);
         let matrix_a_t = matrix_a.transpose();
+        let mut gram = DMatrix::<f64>::zeros(bs, bs);
         let mut output = vec![0.0f64; bs * bs];
 
         group.bench_function("nalgebra", |bench| {
             bench.iter(|| {
-                euclideans_from_gram(&(&matrix_a * &matrix_a_t), bs, &mut output);
+                gram.gemm(1.0, &matrix_a, &matrix_a_t, 0.0);
+                euclideans_from_gram(&gram, bs, &mut output);
                 black_box(&output);
             })
         });
@@ -873,19 +929,20 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const CHECKED_ROWS: usize = 16;
 
-/// The rival's epilogue, turning its cuBLASLt products into distances in place from norms computed
-/// beforehand: inverse norms for angular distances, squared ones for Euclidean.
+/// The rival's epilogue, turning its cuBLASLt products into distances in place, in the precision of its
+/// outputs, from the squared norms of either side's rows, which cuBLASLt computes as a batch of one-by-one
+/// products.
 #[cfg(feature = "cuda")]
 const EPILOGUE: &str = r#"
-extern "C" __global__ void epilogue(PRODUCT const *products, double const *row_norms, double const *column_norms,
+extern "C" __global__ void epilogue(PRODUCT const *products, PRODUCT const *row_norms, PRODUCT const *column_norms,
                                     REAL *distances, unsigned long long rows, unsigned long long columns) {
     unsigned long long index = blockIdx.x * (unsigned long long)blockDim.x + threadIdx.x;
     if (index >= rows * columns) return;
-    double product = products[index], row = row_norms[index / columns], column = column_norms[index % columns];
+    REAL product = products[index], row = row_norms[index / columns], column = column_norms[index % columns];
 #if ANGULAR
-    distances[index] = (REAL)(1 - product * row * column);
+    distances[index] = 1 - product * rsqrt(row) * rsqrt(column);
 #else
-    distances[index] = (REAL)sqrt(fmax(row + column - 2 * product, 0.0));
+    distances[index] = sqrt(fmax(row + column - 2 * product, (REAL)0));
 #endif
 }
 "#;
@@ -904,7 +961,9 @@ type Rival<T> = fn(
 );
 
 /// Adds the cuBLASLt product and its epilogue to `group` as `cublaslt`, once its first round matches
-/// `expected`; a SYRK group's rival computes the full product, as the CPU rivals do.
+/// `expected`; each round computes the queries' norms, as NumKong does, while a GEMM group's other side
+/// keeps norms computed beforehand, as NumKong's packing does. A SYRK group's rival computes the full
+/// product, as the CPU rivals do.
 #[cfg(feature = "cuda")]
 fn bench_cublaslt<T: GpuScalar + NumberLike>(
     group: &mut BenchmarkGroup<'_, WallTime>,
@@ -938,29 +997,41 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
     let module = unsafe { driver::module::load_data(image.as_ptr().cast()) }.expect("Failed to load the epilogue");
     let entry = CString::new("epilogue").expect("A plain name");
     let function = unsafe { driver::module::get_function(module, entry) }.expect("No epilogue in the module");
-    let norms = |matrix: &Tensor<T, UnifiedAllocator>| {
-        let squares = matrix
-            .as_slice()
-            .chunks(depth)
-            .map(|row| row.iter().map(|value| value.to_f64().powi(2)).sum::<f64>());
-        let norms: Vec<f64> = match metric {
-            GpuMetric::Angulars => squares.map(|square: f64| 1.0 / square.sqrt()).collect(),
-            _ => squares.collect(),
+    // Each row's squared norm is its own one-by-one product, batched over the rows.
+    let norms_gemm = |count: usize| {
+        let layout = cuda::CublasLtLayout {
+            rows: 1,
+            columns: 1,
+            depth,
+            b_transposed: true,
+            row_strides: [depth, depth, 1],
+            batches: count,
+            batch_strides: [depth, depth, 1],
         };
-        Tensor::<f64, UnifiedAllocator>::from_slice_in(&norms, &[norms.len()], device.allocator())
-            .expect("Failed to allocate the norms")
+        cuda::CublasLtGemm::new(device, types, layout)
     };
-    let (row_norms, column_norms) = (norms(a), norms(b));
+    let (row_norms_gemm, column_norms_gemm) = match norms_gemm(rows).and_then(|row| Ok((row, norms_gemm(columns)?))) {
+        Ok(gemms) => gemms,
+        Err(error) => return println!("{name}/cublaslt is unavailable: no batched norms, {error}"),
+    };
+    let mut row_norms = Tensor::<T::Product, _>::zeros_in(&[rows], device.allocator()).expect("Failed to allocate");
+    let mut column_norms =
+        Tensor::<T::Product, _>::zeros_in(&[columns], device.allocator()).expect("Failed to allocate");
+    column_norms_gemm.launch(b, b, &mut column_norms);
+    device.synchronize();
     let mut products =
         Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
-    let launch = |products: &mut Tensor<T::Product, UnifiedAllocator>| {
+    let launch = |products: &mut Tensor<T::Product, UnifiedAllocator>,
+                  row_norms: &mut Tensor<T::Product, UnifiedAllocator>| {
+        row_norms_gemm.launch(a, a, row_norms);
         gemm.launch(a, b, products);
-        let (target, row_pointer, column_pointer) = (products.as_mut_ptr(), row_norms.as_ptr(), column_norms.as_ptr());
+        let (target, row_pointer) = (products.as_mut_ptr(), row_norms.as_ptr());
+        let column_pointer = if upper_only { row_pointer } else { column_norms.as_ptr() };
         let (rows, columns) = (rows as u64, columns as u64);
         let mut arguments = [
             (&target as *const *mut T::Product).cast_mut().cast::<c_void>(),
-            (&row_pointer as *const *const f64).cast_mut().cast(),
-            (&column_pointer as *const *const f64).cast_mut().cast(),
+            (&row_pointer as *const *const T::Product).cast_mut().cast(),
+            (&column_pointer as *const *const T::Product).cast_mut().cast(),
             (&target as *const *mut T::Product).cast_mut().cast(),
             (&rows as *const u64).cast_mut().cast(),
             (&columns as *const u64).cast_mut().cast(),
@@ -979,7 +1050,7 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
         .expect("Failed to launch the epilogue");
         device.synchronize();
     };
-    launch(&mut products);
+    launch(&mut products, &mut row_norms);
     let checked = rows.min(CHECKED_ROWS) * columns;
     let found: Vec<f64> = match wide {
         true => unsafe { std::slice::from_raw_parts(products.as_ptr().cast::<f64>(), checked) }.to_vec(),
@@ -997,7 +1068,7 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
         GPU_TOLERANCE,
     ) {
         Ok(()) => {
-            group.bench_function("cublaslt", |bench| bench.iter(|| launch(&mut products)));
+            group.bench_function("cublaslt", |bench| bench.iter(|| launch(&mut products, &mut row_norms)));
         }
         Err(error) => println!("Skipping a rival that {error}"),
     }
