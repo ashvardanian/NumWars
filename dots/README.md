@@ -17,36 +17,36 @@ SM120 runs FP64 at 1/64 of its FP32 rate, so its _f64_ rows at the 16384³ shape
 
 Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`, `faer::linalg::matmul::matmul`, `matrixmultiply::dgemm`, `faer::linalg::matmul::triangular::matmul`.
 
-| NumKong                                      |       Speed | Speedup | Alternative                         |      Speed |
-| :------------------------------------------- | ----------: | ------: | :---------------------------------- | ---------: |
-| `numkong::dots_packed_into`, _i8 → i32_      | 2,713 GSO/s |   29.7× | `ndarray::dot`, _i8 → i8_           | 91.2 GSO/s |
-| `numkong::dots_packed_into`, _u8 → u32_      | 2,257 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _bf16 → f32_    | 1,325 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _f16 → f32_     | 1,265 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _f32 → f64_     |  51.7 GSO/s |   0.37× | `ndarray::dot`, _f32 → f32_         |  138 GSO/s |
-| `numkong::dots_packed_into`, _f64 → f64_     |  10.2 GSO/s |   0.15× | `ndarray::dot`                      | 69.8 GSO/s |
-| `numkong::dots_packed_into`, _e4m3 → f32_    |   600 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _e5m2 → f32_    | 1,030 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _e2m3 → f32_    |   216 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _e3m2 → f32_    |   948 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _e2m1 → f32_    |   160 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _i4 → i32_      |   346 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _u4 → u32_      |   454 GSO/s |       – | –                                   |          – |
-| `numkong::dots_packed_into`, _u1 → u32_      | 1,486 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _i8 → i32_   |   745 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _u8 → u32_   |   900 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _bf16 → f32_ |   384 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _f16 → f32_  |   368 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _f32 → f64_  |  26.9 GSO/s |   0.31× | `ndarray::dot`, _f32 → f32_, A × Aᵀ | 87.7 GSO/s |
-| `numkong::dots_symmetric_into`, _f64 → f64_  |  10.6 GSO/s |   0.24× | `ndarray::dot`, A × Aᵀ              | 45.0 GSO/s |
-| `numkong::dots_symmetric_into`, _e4m3 → f32_ |   175 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _e5m2 → f32_ |   389 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _e2m3 → f32_ |   169 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _e3m2 → f32_ |   297 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _e2m1 → f32_ |   195 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _i4 → i32_   |   261 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _u4 → u32_   |   303 GSO/s |       – | –                                   |          – |
-| `numkong::dots_symmetric_into`, _u1 → u32_   |   995 GSO/s |       – | –                                   |          – |
+| NumKong                                      |       Speed | Speedup | Alternative                                             |      Speed |
+| :------------------------------------------- | ----------: | ------: | :------------------------------------------------------ | ---------: |
+| `numkong::dots_packed_into`, _i8 → i32_      | 2,713 GSO/s |   29.5× | `ndarray::linalg::general_mat_mul`, _i8 → i8_           | 92.0 GSO/s |
+| `numkong::dots_packed_into`, _u8 → u32_      | 2,257 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _bf16 → f32_    | 1,325 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _f16 → f32_     | 1,265 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _f32 → f64_     |  51.7 GSO/s |   0.38× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         |  135 GSO/s |
+| `numkong::dots_packed_into`, _f64 → f64_     |  10.2 GSO/s |   0.15× | `ndarray::linalg::general_mat_mul`                      | 68.6 GSO/s |
+| `numkong::dots_packed_into`, _e4m3 → f32_    |   600 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _e5m2 → f32_    | 1,030 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _e2m3 → f32_    |   216 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _e3m2 → f32_    |   948 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _e2m1 → f32_    |   160 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _i4 → i32_      |   346 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _u4 → u32_      |   454 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_packed_into`, _u1 → u32_      | 1,486 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _i8 → i32_   |   745 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _u8 → u32_   |   900 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _bf16 → f32_ |   384 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _f16 → f32_  |   368 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _f32 → f64_  |  26.9 GSO/s |   0.30× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 89.6 GSO/s |
+| `numkong::dots_symmetric_into`, _f64 → f64_  |  10.6 GSO/s |   0.23× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 46.5 GSO/s |
+| `numkong::dots_symmetric_into`, _e4m3 → f32_ |   175 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _e5m2 → f32_ |   389 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _e2m3 → f32_ |   169 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _e3m2 → f32_ |   297 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _e2m1 → f32_ |   195 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _i4 → i32_   |   261 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _u4 → u32_   |   303 GSO/s |       – | –                                                       |          – |
+| `numkong::dots_symmetric_into`, _u1 → u32_   |   995 GSO/s |       – | –                                                       |          – |
 
 > Measured November 27, 2026.
 
@@ -73,7 +73,7 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`, `matrixmultiply::dg
 
 | NumKong                                      |      Speed | Speedup | Alternative                                             |      Speed |
 | :------------------------------------------- | ---------: | ------: | :------------------------------------------------------ | ---------: |
-| `numkong::dots_packed_into`, _i8 → i32_      |  275 GSO/s |   2.93× | `ndarray::dot`, _i8 → i8_                               | 93.8 GSO/s |
+| `numkong::dots_packed_into`, _i8 → i32_      |  275 GSO/s |   2.91× | `ndarray::linalg::general_mat_mul`, _i8 → i8_           | 94.5 GSO/s |
 | `numkong::dots_packed_into`, _u8 → u32_      |  275 GSO/s |       – | –                                                       |          – |
 | `numkong::dots_packed_into`, _bf16 → f32_    |  130 GSO/s |       – | –                                                       |          – |
 | `numkong::dots_packed_into`, _f16 → f32_     | 83.9 GSO/s |       – | –                                                       |          – |
@@ -127,7 +127,7 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`.
 
 | NumKong                                      |        Speed | Speedup | Alternative                                             |      Speed |
 | :------------------------------------------- | -----------: | ------: | :------------------------------------------------------ | ---------: |
-| `numkong::dots_packed_into`, _i8 → i32_      |  3,681 GSO/s |   19.6× | `ndarray::dot`, _i8 → i8_                               |  187 GSO/s |
+| `numkong::dots_packed_into`, _i8 → i32_      |  3,681 GSO/s |   19.3× | `ndarray::linalg::general_mat_mul`, _i8 → i8_           |  191 GSO/s |
 | `numkong::dots_packed_into`, _u8 → u32_      |  3,709 GSO/s |       – | –                                                       |          – |
 | `numkong::dots_packed_into`, _bf16 → f32_    |  1,894 GSO/s |       – | –                                                       |          – |
 | `numkong::dots_packed_into`, _f16 → f32_     |  1,876 GSO/s |       – | –                                                       |          – |
@@ -215,8 +215,8 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`.
 | `numkong.dots_packed`, _i8 → i32_      |   622 TSO/s |   0.77× | `torch._int_mm`                       |  812 TSO/s |
 | `numkong.dots_packed`, _u8 → u32_      |   630 TSO/s |       – | –                                     |          – |
 | `numkong.dots_packed`, _bf16 → f32_    |   251 TSO/s |   0.61× | `torch.matmul`, _bf16 → bf16_         |  413 TSO/s |
-| `numkong.dots_packed`, _f16 → f32_     |   237 TSO/s |   0.59× | `torch.matmul`, _f16 → f16_           |  400 TSO/s |
-| `numkong.dots_packed`, _f32 → f64_     |  1.51 TSO/s |  0.023× | `torch.matmul`, _f32 → f32_           | 65.0 TSO/s |
+| `numkong.dots_packed`, _f16 → f32_     |   237 TSO/s |   0.59× | `cupy.matmul`, _f16 → f16_            |  403 TSO/s |
+| `numkong.dots_packed`, _f32 → f64_     |  1.51 TSO/s |  0.023× | `cupy.matmul`, _f32 → f32_            | 65.1 TSO/s |
 | `numkong.dots_packed`, _f64 → f64_     |           ⋯ |       ⋯ | `torch.matmul`                        |          ⋯ |
 | `numkong.dots_packed`, _e4m3 → f32_    |   594 TSO/s |   0.77× | `torch._scaled_mm`                    |  776 TSO/s |
 | `numkong.dots_packed`, _e5m2 → f32_    |   615 TSO/s |       – | –                                     |          – |
@@ -226,7 +226,7 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`.
 | `numkong.dots_symmetric`, _i8 → i32_   |   627 TSO/s |   1.54× | `torch._int_mm`, A × Aᵀ               |  408 TSO/s |
 | `numkong.dots_symmetric`, _u8 → u32_   |   636 TSO/s |       – | –                                     |          – |
 | `numkong.dots_symmetric`, _bf16 → f32_ |   312 TSO/s |   1.51× | `torch.matmul`, _bf16 → bf16_, A × Aᵀ |  207 TSO/s |
-| `numkong.dots_symmetric`, _f16 → f32_  |   301 TSO/s |   1.50× | `torch.matmul`, _f16 → f16_, A × Aᵀ   |  200 TSO/s |
+| `numkong.dots_symmetric`, _f16 → f32_  |   301 TSO/s |   1.49× | `cupy.matmul`, _f16 → f16_, A × Aᵀ    |  202 TSO/s |
 | `numkong.dots_symmetric`, _f32 → f64_  |  1.44 TSO/s |  0.044× | `torch.matmul`, _f32 → f32_, A × Aᵀ   | 32.6 TSO/s |
 | `numkong.dots_symmetric`, _f64 → f64_  |           ⋯ |       ⋯ | `torch.matmul`, A × Aᵀ                |          ⋯ |
 | `numkong.dots_symmetric`, _e4m3 → f32_ |   607 TSO/s |   1.56× | `torch._scaled_mm`, A × Aᵀ            |  389 TSO/s |

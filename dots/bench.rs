@@ -252,22 +252,38 @@ impl RunNdarray for f32 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, m: usize, n: usize, k: usize, v: f32) {
         let a = ndarray::Array2::<f32>::from_shape_fn((m, k), |_| v);
         let b = ndarray::Array2::<f32>::from_shape_fn((n, k), |_| v);
-        group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&b.t()))));
+        let mut c = ndarray::Array2::<f32>::zeros((m, n));
+        group.bench_function("ndarray", |bench| {
+            bench.iter(|| ndarray::linalg::general_mat_mul(1.0, &a, &b.t(), 0.0, &mut c));
+            black_box(&c);
+        });
     }
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, n: usize, k: usize, v: f32) {
         let a = ndarray::Array2::<f32>::from_shape_fn((n, k), |_| v);
-        group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&a.t()))));
+        let mut c = ndarray::Array2::<f32>::zeros((n, n));
+        group.bench_function("ndarray", |bench| {
+            bench.iter(|| ndarray::linalg::general_mat_mul(1.0, &a, &a.t(), 0.0, &mut c));
+            black_box(&c);
+        });
     }
 }
 impl RunNdarray for f64 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, m: usize, n: usize, k: usize, v: f64) {
         let a = ndarray::Array2::<f64>::from_shape_fn((m, k), |_| v);
         let b = ndarray::Array2::<f64>::from_shape_fn((n, k), |_| v);
-        group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&b.t()))));
+        let mut c = ndarray::Array2::<f64>::zeros((m, n));
+        group.bench_function("ndarray", |bench| {
+            bench.iter(|| ndarray::linalg::general_mat_mul(1.0, &a, &b.t(), 0.0, &mut c));
+            black_box(&c);
+        });
     }
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, n: usize, k: usize, v: f64) {
         let a = ndarray::Array2::<f64>::from_shape_fn((n, k), |_| v);
-        group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&a.t()))));
+        let mut c = ndarray::Array2::<f64>::zeros((n, n));
+        group.bench_function("ndarray", |bench| {
+            bench.iter(|| ndarray::linalg::general_mat_mul(1.0, &a, &a.t(), 0.0, &mut c));
+            black_box(&c);
+        });
     }
 }
 // No SYRK row: the i8 product wraps in i8, so it is not the i32 matrix NumKong returns
@@ -275,7 +291,11 @@ impl RunNdarray for i8 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, m: usize, n: usize, k: usize, v: i8) {
         let a = ndarray::Array2::<i8>::from_shape_fn((m, k), |_| v);
         let b = ndarray::Array2::<i8>::from_shape_fn((n, k), |_| v);
-        group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&b.t()))));
+        let mut c = ndarray::Array2::<i8>::zeros((m, n));
+        group.bench_function("ndarray", |bench| {
+            bench.iter(|| ndarray::linalg::general_mat_mul(1, &a, &b.t(), 0, &mut c));
+            black_box(&c);
+        });
     }
 }
 impl RunNdarray for u8 {}
@@ -299,12 +319,20 @@ impl RunNalgebra for f32 {
         let a = nalgebra::DMatrix::<f32>::from_fn(m, k, |_, _| v);
         let b = nalgebra::DMatrix::<f32>::from_fn(n, k, |_, _| v);
         let bt = b.transpose();
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a * &bt)));
+        let mut c = nalgebra::DMatrix::<f32>::zeros(m, n);
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| c.gemm(1.0, &a, &bt, 0.0));
+            black_box(&c);
+        });
     }
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, n: usize, k: usize, v: f32) {
         let a = nalgebra::DMatrix::<f32>::from_fn(n, k, |_, _| v);
         let at = a.transpose();
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a * &at)));
+        let mut c = nalgebra::DMatrix::<f32>::zeros(n, n);
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| c.gemm(1.0, &a, &at, 0.0));
+            black_box(&c);
+        });
     }
 }
 impl RunNalgebra for f64 {
@@ -312,12 +340,20 @@ impl RunNalgebra for f64 {
         let a = nalgebra::DMatrix::<f64>::from_fn(m, k, |_, _| v);
         let b = nalgebra::DMatrix::<f64>::from_fn(n, k, |_, _| v);
         let bt = b.transpose();
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a * &bt)));
+        let mut c = nalgebra::DMatrix::<f64>::zeros(m, n);
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| c.gemm(1.0, &a, &bt, 0.0));
+            black_box(&c);
+        });
     }
     fn run_symmetric(group: &mut BenchmarkGroup<'_, WallTime>, n: usize, k: usize, v: f64) {
         let a = nalgebra::DMatrix::<f64>::from_fn(n, k, |_, _| v);
         let at = a.transpose();
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a * &at)));
+        let mut c = nalgebra::DMatrix::<f64>::zeros(n, n);
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| c.gemm(1.0, &a, &at, 0.0));
+            black_box(&c);
+        });
     }
 }
 // No SYRK row: the i8 product wraps in i8, so it is not the i32 matrix NumKong returns
@@ -326,7 +362,11 @@ impl RunNalgebra for i8 {
         let a = nalgebra::DMatrix::<i8>::from_fn(m, k, |_, _| v);
         let b = nalgebra::DMatrix::<i8>::from_fn(n, k, |_, _| v);
         let bt = b.transpose();
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a * &bt)));
+        let mut c = nalgebra::DMatrix::<i8>::zeros(m, n);
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| c.gemm(1, &a, &bt, 0));
+            black_box(&c);
+        });
     }
 }
 impl RunNalgebra for u8 {}
