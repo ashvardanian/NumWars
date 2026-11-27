@@ -84,6 +84,13 @@ def numpy_haversines(rows: tuple[np.ndarray, np.ndarray], columns: tuple[np.ndar
     return 2 * EARTH_RADIUS_METERS * np.arcsin(np.sqrt(half_chord_squared))
 
 
+def sklearn_haversines(rows: np.ndarray, columns: np.ndarray) -> np.ndarray:
+    """Great-circle distances in meters, scaled in place from scikit-learn's radians on the unit sphere."""
+    distances = haversine_distances(rows, columns)
+    distances *= EARTH_RADIUS_METERS
+    return distances
+
+
 def benchmark(
     workload: str, library: str, input_dtype: str, rows: int, columns: int, func, settings: Settings
 ) -> BenchmarkResult:
@@ -142,12 +149,7 @@ def main() -> None:
 
     benchmarks = [
         ("haversines", "NumKong", "f64", lambda: nk.haversines_packed(haversine_rows, haversine_columns)),
-        (
-            "haversines",
-            "scikit-learn",
-            "f64",
-            lambda: haversine_distances(sklearn_rows, sklearn_columns) * EARTH_RADIUS_METERS,
-        ),
+        ("haversines", "scikit-learn", "f64", lambda: sklearn_haversines(sklearn_rows, sklearn_columns)),
         ("haversines", "NumPy", "f64", lambda: numpy_haversines(row_coords, column_coords)),
         ("vincentys", "NumKong", "f64", lambda: nk.vincentys_packed(vincenty_rows, vincenty_columns)),
         (
