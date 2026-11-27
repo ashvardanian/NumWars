@@ -23,7 +23,7 @@ use std::hint::black_box;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use nalgebra::{Matrix3, SymmetricEigen, Vector3};
-use numkong::{f16, Capabilities, NumberLike, Shapes, ShapesPackedMatrix, Stream, UnifiedAllocator};
+use numkong as nk;
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt, SeedableRng};
 
@@ -59,7 +59,7 @@ impl ShapeKind {
 
 /// Centers `cloud` on its centroid and rotates it onto its principal axes in descending spread,
 /// as NumKong packs it.
-fn baseline_pack<T: NumberLike + Copy>(cloud: &[[T; 3]]) -> Vec<Vector3<f64>> {
+fn baseline_pack<T: nk::NumberLike + Copy>(cloud: &[[T; 3]]) -> Vec<Vector3<f64>> {
     let points: Vec<Vector3<f64>> = cloud
         .iter()
         .map(|point| Vector3::from_fn(|axis, _| point[axis].to_f64()))
@@ -156,7 +156,7 @@ fn baseline_wasserstein_procrustes(a: &[Vector3<f64>], b: &[Vector3<f64>]) -> f6
 // region: Data Generation
 
 /// Standard-normal points through Box-Muller, like `standard_normal` in `bench.py`.
-fn generate_point_cloud<T: NumberLike>(rng: &mut impl Rng, count: usize) -> Vec<[T; 3]> {
+fn generate_point_cloud<T: nk::NumberLike>(rng: &mut impl Rng, count: usize) -> Vec<[T; 3]> {
     let mut normal = || {
         let (radius, angle) = (1.0 - rng.random::<f64>(), rng.random::<f64>());
         T::from_f64((-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * angle).cos())
@@ -168,7 +168,7 @@ fn generate_point_cloud<T: NumberLike>(rng: &mut impl Rng, count: usize) -> Vec<
 
 // region: Per-Library Runs
 
-fn run_numkong<T: Shapes + Sync>(
+fn run_numkong<T: nk::Shapes + Sync>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     kind: ShapeKind,
     rows: &[Vec<[T; 3]>],
@@ -179,13 +179,13 @@ fn run_numkong<T: Shapes + Sync>(
     let column_slices: Vec<&[[T; 3]]> = columns.iter().map(Vec::as_slice).collect();
     let mut pool = try_spawn_pool(threads);
     let mut pack = |slices: &[&[[T; 3]]]| match pool.as_mut() {
-        Some(pool) => ShapesPackedMatrix::<T>::new_parallel(slices, pool),
-        None => ShapesPackedMatrix::<T>::new(slices),
+        Some(pool) => nk::ShapesPackedMatrix::<T>::new_parallel(slices, pool),
+        None => nk::ShapesPackedMatrix::<T>::new(slices),
     };
     let row_pack = pack(&row_slices).expect("Failed to pack rows");
     let column_pack = pack(&column_slices).expect("Failed to pack columns");
     let mut distances = vec![T::Distance::default(); rows.len() * columns.len()];
-    let stream = Stream::default(Capabilities::enabled_cpu());
+    let stream = nk::Stream::default(nk::Capabilities::enabled_cpu());
     let points = rows.iter().chain(columns).map(Vec::len).max().unwrap_or(0);
     let workspace_bytes = match kind {
         ShapeKind::Chamfers => T::chamfers_workspace_size(points, points, stream.capabilities()),
@@ -195,7 +195,7 @@ fn run_numkong<T: Shapes + Sync>(
         }
         ShapeKind::GromovWassersteins => T::gromovwassersteins_workspace_size(points, points, stream.capabilities()),
     };
-    let mut workspace = Vec::new_in(UnifiedAllocator::new(&stream));
+    let mut workspace = Vec::new_in(nk::UnifiedAllocator::new(&stream));
     workspace.resize(workspace_bytes.expect("Failed to size the workspace"), 0u8);
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
@@ -231,7 +231,7 @@ fn run_numkong<T: Shapes + Sync>(
 }
 
 /// Times `distance` from every row to every column cloud, both packed by `baseline_pack`.
-fn run_baseline<T: NumberLike + Copy>(
+fn run_baseline<T: nk::NumberLike + Copy>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     library: &str,
     rows: &[Vec<[T; 3]>],
@@ -257,7 +257,7 @@ fn run_baseline<T: NumberLike + Copy>(
 
 // region: Benchmarks
 
-fn bench_kind_dtype<T: Shapes + NumberLike + Copy + Sync>(
+fn bench_kind_dtype<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
     c: &mut Criterion,
     settings: &Settings,
     kind: ShapeKind,
@@ -300,7 +300,7 @@ pub fn bench_shapes(c: &mut Criterion, settings: &Settings) {
     ];
     for kind in kinds {
         bench_kind_dtype::<f32>(c, settings, kind, "f32");
-        bench_kind_dtype::<f16>(c, settings, kind, "f16");
+        bench_kind_dtype::<nk::f16>(c, settings, kind, "f16");
     }
 }
 
@@ -339,12 +339,12 @@ mod tests {
 
     #[test]
     fn wasserstein_procrustes_baseline_matches_numkong() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let mut rng = StdRng::seed_from_u64(42);
         let a = generate_point_cloud::<f32>(&mut rng, 32);
         let b = generate_point_cloud::<f32>(&mut rng, 32);
-        let row_pack = ShapesPackedMatrix::<f32>::new(&[a.as_slice()]).unwrap();
-        let column_pack = ShapesPackedMatrix::<f32>::new(&[b.as_slice()]).unwrap();
+        let row_pack = nk::ShapesPackedMatrix::<f32>::new(&[a.as_slice()]).unwrap();
+        let column_pack = nk::ShapesPackedMatrix::<f32>::new(&[b.as_slice()]).unwrap();
         let mut numkong = [0.0f64];
         row_pack
             .wassersteinprocrustes(&column_pack, &mut numkong, None)
@@ -360,7 +360,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("shapes");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

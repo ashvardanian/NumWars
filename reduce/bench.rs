@@ -21,8 +21,7 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray::{Array1, Array2};
 use num_traits::Float;
-use numkong::reduce::SumSqToF64;
-use numkong::{bf16, f16, Capabilities, FloatLike, MomentsOps, NumberLike, ReduceMinMax, ReduceMoments, Tensor};
+use numkong as nk;
 use polars::prelude::*;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -138,13 +137,13 @@ impl RunBaseline for u8 {
     }
 }
 
-impl RunBaseline for bf16 {}
+impl RunBaseline for nk::bf16 {}
 
 trait RunNumKong: Sized {
     fn run(_op: ReduceOp, _group: &mut BenchmarkGroup<'_, WallTime>, _data: &[Self]) {}
 }
 
-impl<T: ReduceMoments + ReduceMinMax> RunNumKong for T {
+impl<T: nk::ReduceMoments + nk::ReduceMinMax> RunNumKong for T {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[Self]) {
         let stride = std::mem::size_of::<T>();
         match op {
@@ -190,7 +189,7 @@ impl RunArgMinMax for u8 {
     }
 }
 
-impl RunArgMinMax for bf16 {}
+impl RunArgMinMax for nk::bf16 {}
 
 trait RunNdarray: Sized {
     fn run(_op: ReduceOp, _group: &mut BenchmarkGroup<'_, WallTime>, _data: &[Self]) {}
@@ -219,7 +218,7 @@ impl RunNdarray for f64 {
 }
 
 impl RunNdarray for u8 {}
-impl RunNdarray for bf16 {}
+impl RunNdarray for nk::bf16 {}
 
 trait RunPolars: Sized {
     fn run(_op: ReduceOp, _group: &mut BenchmarkGroup<'_, WallTime>, _data: &[Self]) {}
@@ -250,7 +249,7 @@ impl RunPolars for f64 {
 }
 
 impl RunPolars for u8 {}
-impl RunPolars for bf16 {}
+impl RunPolars for nk::bf16 {}
 
 // endregion
 
@@ -258,7 +257,7 @@ impl RunPolars for bf16 {}
 
 fn bench_reduce_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: ReduceOp, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaseline + RunNumKong + RunNdarray + RunPolars + RunArgMinMax + 'static,
+    T: nk::NumberLike + RunBaseline + RunNumKong + RunNdarray + RunPolars + RunArgMinMax + 'static,
 {
     let name = format!("reduce/{}/{}", op.slug(), dtype);
     if !settings.selects(&name) {
@@ -288,14 +287,14 @@ pub fn bench_moments(c: &mut Criterion, settings: &Settings) {
     bench_reduce_op_dtype::<f32>(c, settings, ReduceOp::Moments, "f32", FLOATS);
     bench_reduce_op_dtype::<f64>(c, settings, ReduceOp::Moments, "f64", FLOATS);
     bench_reduce_op_dtype::<u8>(c, settings, ReduceOp::Moments, "u8", UNSIGNED);
-    bench_reduce_op_dtype::<bf16>(c, settings, ReduceOp::Moments, "bf16", FLOATS);
+    bench_reduce_op_dtype::<nk::bf16>(c, settings, ReduceOp::Moments, "bf16", FLOATS);
 }
 
 pub fn bench_minmax(c: &mut Criterion, settings: &Settings) {
     bench_reduce_op_dtype::<f32>(c, settings, ReduceOp::MinMax, "f32", FLOATS);
     bench_reduce_op_dtype::<f64>(c, settings, ReduceOp::MinMax, "f64", FLOATS);
     bench_reduce_op_dtype::<u8>(c, settings, ReduceOp::MinMax, "u8", UNSIGNED);
-    bench_reduce_op_dtype::<bf16>(c, settings, ReduceOp::MinMax, "bf16", FLOATS);
+    bench_reduce_op_dtype::<nk::bf16>(c, settings, ReduceOp::MinMax, "bf16", FLOATS);
 }
 
 trait RunRowNorms: Clone + 'static {
@@ -336,8 +335,8 @@ impl RunRowNormsNdarray for f64 {
     }
 }
 
-impl RunRowNormsNdarray for bf16 {}
-impl RunRowNormsNdarray for f16 {}
+impl RunRowNormsNdarray for nk::bf16 {}
+impl RunRowNormsNdarray for nk::f16 {}
 
 impl RunRowNorms for f32 {
     fn bench_all(group: &mut BenchmarkGroup<'_, WallTime>, data: &[f32], batch_size: usize, ndim: usize) {
@@ -369,9 +368,9 @@ impl RunRowNorms for f64 {
 
 fn bench_row_norms_mini<T>(group: &mut BenchmarkGroup<'_, WallTime>, data: &[T], batch_size: usize, ndim: usize)
 where
-    T: FloatLike + ReduceMoments + Clone + 'static,
+    T: nk::FloatLike + nk::ReduceMoments + Clone + 'static,
     T::SumOutput: Clone + Default + AddAssign,
-    T::SumSqOutput: Clone + Default + AddAssign + SumSqToF64,
+    T::SumSqOutput: Clone + Default + AddAssign + nk::reduce::SumSqToF64,
 {
     let mut output = vec![0.0f32; batch_size];
     group.bench_function("baseline", |bench| {
@@ -396,35 +395,33 @@ where
 /// Times NumKong's `norm_axis_into` over the rows, into f64 norms, as `nk.norm(axis=1)` does.
 fn bench_row_norms_numkong<T>(group: &mut BenchmarkGroup<'_, WallTime>, data: &[T], batch_size: usize, ndim: usize)
 where
-    T: ReduceMoments + Clone + 'static,
+    T: nk::ReduceMoments + Clone + 'static,
     T::SumOutput: Clone + Default + AddAssign,
-    T::SumSqOutput: Clone + Default + AddAssign + SumSqToF64,
+    T::SumSqOutput: Clone + Default + AddAssign + nk::reduce::SumSqToF64,
 {
-    let matrix = Tensor::<T>::from_slice(data, &[batch_size, ndim]).expect("Failed to create the matrix");
-    let mut norms = Tensor::<f64>::zeros(&[batch_size]).expect("Failed to allocate the norms");
+    let matrix = nk::Tensor::<T>::from_slice(data, &[batch_size, ndim]).expect("Failed to create the matrix");
+    let mut norms = nk::Tensor::<f64>::zeros(&[batch_size]).expect("Failed to allocate the norms");
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
-            matrix
-                .norm_axis_into(1, false, &mut norms)
-                .expect("norm_axis_into failed");
+            nk::MomentsOps::norm_axis_into(&matrix, 1, false, &mut norms).expect("norm_axis_into failed");
             black_box(&norms);
         })
     });
 }
 
-impl RunRowNorms for bf16 {
-    fn bench_all(group: &mut BenchmarkGroup<'_, WallTime>, data: &[bf16], batch_size: usize, ndim: usize) {
+impl RunRowNorms for nk::bf16 {
+    fn bench_all(group: &mut BenchmarkGroup<'_, WallTime>, data: &[nk::bf16], batch_size: usize, ndim: usize) {
         bench_row_norms_mini(group, data, batch_size, ndim);
     }
 }
 
-impl RunRowNorms for f16 {
-    fn bench_all(group: &mut BenchmarkGroup<'_, WallTime>, data: &[f16], batch_size: usize, ndim: usize) {
+impl RunRowNorms for nk::f16 {
+    fn bench_all(group: &mut BenchmarkGroup<'_, WallTime>, data: &[nk::f16], batch_size: usize, ndim: usize) {
         bench_row_norms_mini(group, data, batch_size, ndim);
     }
 }
 
-fn bench_row_norms_dtype<T: RunRowNorms + NumberLike>(c: &mut Criterion, settings: &Settings, dtype: &str) {
+fn bench_row_norms_dtype<T: RunRowNorms + nk::NumberLike>(c: &mut Criterion, settings: &Settings, dtype: &str) {
     let name = format!("reduce/row_norms/{dtype}");
     if !settings.selects(&name) {
         return;
@@ -444,8 +441,8 @@ fn bench_row_norms_dtype<T: RunRowNorms + NumberLike>(c: &mut Criterion, setting
 pub fn bench_row_norms(c: &mut Criterion, settings: &Settings) {
     bench_row_norms_dtype::<f32>(c, settings, "f32");
     bench_row_norms_dtype::<f64>(c, settings, "f64");
-    bench_row_norms_dtype::<bf16>(c, settings, "bf16");
-    bench_row_norms_dtype::<f16>(c, settings, "f16");
+    bench_row_norms_dtype::<nk::bf16>(c, settings, "bf16");
+    bench_row_norms_dtype::<nk::f16>(c, settings, "f16");
 }
 
 // endregion
@@ -485,7 +482,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("reduce");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

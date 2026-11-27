@@ -31,10 +31,7 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray_stats::EntropyExt;
 use num_traits::{Float, Num, NumCast};
-use numkong::{
-    bf16, e2m3, e3m2, e4m3, e5m2, f16, u1x8, Angular, Capabilities, Dot, Euclidean, Hamming, Jaccard, JensenShannon,
-    KullbackLeibler, NumberLike,
-};
+use numkong as nk;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -91,27 +88,27 @@ impl BaselineDotType for u8 {
     type Acc = u32;
     type Output = u32;
 }
-impl BaselineDotType for f16 {
+impl BaselineDotType for nk::f16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineDotType for bf16 {
+impl BaselineDotType for nk::bf16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineDotType for e4m3 {
+impl BaselineDotType for nk::e4m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineDotType for e5m2 {
+impl BaselineDotType for nk::e5m2 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineDotType for e2m3 {
+impl BaselineDotType for nk::e2m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineDotType for e3m2 {
+impl BaselineDotType for nk::e3m2 {
     type Acc = f32;
     type Output = f32;
 }
@@ -132,27 +129,27 @@ impl BaselineSqEuclideanType for u8 {
     type Acc = i32;
     type Output = u32;
 }
-impl BaselineSqEuclideanType for f16 {
+impl BaselineSqEuclideanType for nk::f16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineSqEuclideanType for bf16 {
+impl BaselineSqEuclideanType for nk::bf16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineSqEuclideanType for e4m3 {
+impl BaselineSqEuclideanType for nk::e4m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineSqEuclideanType for e5m2 {
+impl BaselineSqEuclideanType for nk::e5m2 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineSqEuclideanType for e2m3 {
+impl BaselineSqEuclideanType for nk::e2m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineSqEuclideanType for e3m2 {
+impl BaselineSqEuclideanType for nk::e3m2 {
     type Acc = f32;
     type Output = f32;
 }
@@ -173,27 +170,27 @@ impl BaselineEuclideanType for u8 {
     type Acc = i32;
     type Output = f32;
 }
-impl BaselineEuclideanType for f16 {
+impl BaselineEuclideanType for nk::f16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineEuclideanType for bf16 {
+impl BaselineEuclideanType for nk::bf16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineEuclideanType for e4m3 {
+impl BaselineEuclideanType for nk::e4m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineEuclideanType for e5m2 {
+impl BaselineEuclideanType for nk::e5m2 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineEuclideanType for e2m3 {
+impl BaselineEuclideanType for nk::e2m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineEuclideanType for e3m2 {
+impl BaselineEuclideanType for nk::e3m2 {
     type Acc = f32;
     type Output = f32;
 }
@@ -214,27 +211,27 @@ impl BaselineAngularType for u8 {
     type Acc = u32;
     type Output = f32;
 }
-impl BaselineAngularType for f16 {
+impl BaselineAngularType for nk::f16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineAngularType for bf16 {
+impl BaselineAngularType for nk::bf16 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineAngularType for e4m3 {
+impl BaselineAngularType for nk::e4m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineAngularType for e5m2 {
+impl BaselineAngularType for nk::e5m2 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineAngularType for e2m3 {
+impl BaselineAngularType for nk::e2m3 {
     type Acc = f32;
     type Output = f32;
 }
-impl BaselineAngularType for e3m2 {
+impl BaselineAngularType for nk::e3m2 {
     type Acc = f32;
     type Output = f32;
 }
@@ -480,7 +477,7 @@ fn baseline_angular<T: BaselineAngularType>(a: &[T], b: &[T]) -> Option<T::Outpu
     })
 }
 
-fn baseline_hamming_u1x8(a: &[u1x8], b: &[u1x8]) -> Option<u32> {
+fn baseline_hamming_u1x8(a: &[nk::u1x8], b: &[nk::u1x8]) -> Option<u32> {
     if a.len() != b.len() {
         return None;
     }
@@ -492,7 +489,7 @@ fn baseline_hamming_u1x8(a: &[u1x8], b: &[u1x8]) -> Option<u32> {
     )
 }
 
-fn baseline_jaccard_u1x8(a: &[u1x8], b: &[u1x8]) -> Option<f32> {
+fn baseline_jaccard_u1x8(a: &[nk::u1x8], b: &[nk::u1x8]) -> Option<f32> {
     if a.len() != b.len() {
         return None;
     }
@@ -562,9 +559,9 @@ impl<T: BaselineAngularType> RunBaselineAngular for T {
 trait RunNumKongAngular: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: Angular> RunNumKongAngular for T {
+impl<T: nk::Angular> RunNumKongAngular for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
-        group.bench_function("numkong", |bench| bench.iter(|| black_box(Angular::angular(a, b))));
+        group.bench_function("numkong", |bench| bench.iter(|| black_box(nk::Angular::angular(a, b))));
     }
 }
 
@@ -580,10 +577,10 @@ impl<T: BaselineSqEuclideanType> RunBaselineSqEuclidean for T {
 trait RunNumKongSqEuclidean: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: Euclidean> RunNumKongSqEuclidean for T {
+impl<T: nk::Euclidean> RunNumKongSqEuclidean for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
         group.bench_function("numkong", |bench| {
-            bench.iter(|| black_box(Euclidean::sqeuclidean(a, b)))
+            bench.iter(|| black_box(nk::Euclidean::sqeuclidean(a, b)))
         });
     }
 }
@@ -600,9 +597,11 @@ impl<T: BaselineEuclideanType> RunBaselineEuclidean for T {
 trait RunNumKongEuclidean: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: Euclidean> RunNumKongEuclidean for T {
+impl<T: nk::Euclidean> RunNumKongEuclidean for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
-        group.bench_function("numkong", |bench| bench.iter(|| black_box(Euclidean::euclidean(a, b))));
+        group.bench_function("numkong", |bench| {
+            bench.iter(|| black_box(nk::Euclidean::euclidean(a, b)))
+        });
     }
 }
 
@@ -618,9 +617,9 @@ impl<T: BaselineDotType> RunBaselineDot for T {
 trait RunNumKongDot: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: Dot> RunNumKongDot for T {
+impl<T: nk::Dot> RunNumKongDot for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
-        group.bench_function("numkong", |bench| bench.iter(|| black_box(Dot::dot(a, b))));
+        group.bench_function("numkong", |bench| bench.iter(|| black_box(nk::Dot::dot(a, b))));
     }
 }
 
@@ -643,12 +642,12 @@ impl RunNalgebraDot for f64 {
 }
 impl RunNalgebraDot for i8 {}
 impl RunNalgebraDot for u8 {}
-impl RunNalgebraDot for f16 {}
-impl RunNalgebraDot for bf16 {}
-impl RunNalgebraDot for e4m3 {}
-impl RunNalgebraDot for e5m2 {}
-impl RunNalgebraDot for e2m3 {}
-impl RunNalgebraDot for e3m2 {}
+impl RunNalgebraDot for nk::f16 {}
+impl RunNalgebraDot for nk::bf16 {}
+impl RunNalgebraDot for nk::e4m3 {}
+impl RunNalgebraDot for nk::e5m2 {}
+impl RunNalgebraDot for nk::e2m3 {}
+impl RunNalgebraDot for nk::e3m2 {}
 
 trait RunNdarrayDot: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
@@ -669,12 +668,12 @@ impl RunNdarrayDot for f64 {
 }
 impl RunNdarrayDot for i8 {}
 impl RunNdarrayDot for u8 {}
-impl RunNdarrayDot for f16 {}
-impl RunNdarrayDot for bf16 {}
-impl RunNdarrayDot for e4m3 {}
-impl RunNdarrayDot for e5m2 {}
-impl RunNdarrayDot for e2m3 {}
-impl RunNdarrayDot for e3m2 {}
+impl RunNdarrayDot for nk::f16 {}
+impl RunNdarrayDot for nk::bf16 {}
+impl RunNdarrayDot for nk::e4m3 {}
+impl RunNdarrayDot for nk::e5m2 {}
+impl RunNdarrayDot for nk::e2m3 {}
+impl RunNdarrayDot for nk::e3m2 {}
 
 trait RunBlasDot: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
@@ -697,12 +696,12 @@ impl RunBlasDot for f64 {
 }
 impl RunBlasDot for i8 {}
 impl RunBlasDot for u8 {}
-impl RunBlasDot for f16 {}
-impl RunBlasDot for bf16 {}
-impl RunBlasDot for e4m3 {}
-impl RunBlasDot for e5m2 {}
-impl RunBlasDot for e2m3 {}
-impl RunBlasDot for e3m2 {}
+impl RunBlasDot for nk::f16 {}
+impl RunBlasDot for nk::bf16 {}
+impl RunBlasDot for nk::e4m3 {}
+impl RunBlasDot for nk::e5m2 {}
+impl RunBlasDot for nk::e2m3 {}
+impl RunBlasDot for nk::e3m2 {}
 
 trait RunNalgebraEuclidean: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
@@ -742,12 +741,12 @@ impl RunNalgebraEuclidean for f64 {
 }
 impl RunNalgebraEuclidean for i8 {}
 impl RunNalgebraEuclidean for u8 {}
-impl RunNalgebraEuclidean for f16 {}
-impl RunNalgebraEuclidean for bf16 {}
-impl RunNalgebraEuclidean for e4m3 {}
-impl RunNalgebraEuclidean for e5m2 {}
-impl RunNalgebraEuclidean for e2m3 {}
-impl RunNalgebraEuclidean for e3m2 {}
+impl RunNalgebraEuclidean for nk::f16 {}
+impl RunNalgebraEuclidean for nk::bf16 {}
+impl RunNalgebraEuclidean for nk::e4m3 {}
+impl RunNalgebraEuclidean for nk::e5m2 {}
+impl RunNalgebraEuclidean for nk::e2m3 {}
+impl RunNalgebraEuclidean for nk::e3m2 {}
 
 trait RunNdarrayEuclidean: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
@@ -799,12 +798,12 @@ impl RunNdarrayEuclidean for f64 {
 }
 impl RunNdarrayEuclidean for i8 {}
 impl RunNdarrayEuclidean for u8 {}
-impl RunNdarrayEuclidean for f16 {}
-impl RunNdarrayEuclidean for bf16 {}
-impl RunNdarrayEuclidean for e4m3 {}
-impl RunNdarrayEuclidean for e5m2 {}
-impl RunNdarrayEuclidean for e2m3 {}
-impl RunNdarrayEuclidean for e3m2 {}
+impl RunNdarrayEuclidean for nk::f16 {}
+impl RunNdarrayEuclidean for nk::bf16 {}
+impl RunNdarrayEuclidean for nk::e4m3 {}
+impl RunNdarrayEuclidean for nk::e5m2 {}
+impl RunNdarrayEuclidean for nk::e2m3 {}
+impl RunNdarrayEuclidean for nk::e3m2 {}
 
 trait RunBaselineKullbackLeibler: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
@@ -820,10 +819,10 @@ impl<T: Float + Sum> RunBaselineKullbackLeibler for T {
 trait RunNumKongKullbackLeibler: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: KullbackLeibler> RunNumKongKullbackLeibler for T {
+impl<T: nk::KullbackLeibler> RunNumKongKullbackLeibler for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
         group.bench_function("numkong", |bench| {
-            bench.iter(|| black_box(KullbackLeibler::kullbackleibler(a, b)))
+            bench.iter(|| black_box(nk::KullbackLeibler::kullbackleibler(a, b)))
         });
     }
 }
@@ -852,10 +851,10 @@ impl<T: Float + Sum> RunBaselineJensenShannon for T {
 trait RunNumKongJensenShannon: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
-impl<T: JensenShannon> RunNumKongJensenShannon for T {
+impl<T: nk::JensenShannon> RunNumKongJensenShannon for T {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[T], b: &[T]) {
         group.bench_function("numkong", |bench| {
-            bench.iter(|| black_box(JensenShannon::jensenshannon(a, b)))
+            bench.iter(|| black_box(nk::JensenShannon::jensenshannon(a, b)))
         });
     }
 }
@@ -866,7 +865,7 @@ impl<T: JensenShannon> RunNumKongJensenShannon for T {
 
 fn bench_angular_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaselineAngular + RunNumKongAngular + 'static,
+    T: nk::NumberLike + RunBaselineAngular + RunNumKongAngular + 'static,
 {
     let name = format!("similarity/angular/{dtype}");
     if !settings.selects(&name) {
@@ -885,7 +884,7 @@ where
 
 fn bench_sqeuclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike
+    T: nk::NumberLike
         + RunBaselineSqEuclidean
         + RunNumKongSqEuclidean
         + RunNalgebraEuclidean
@@ -911,7 +910,12 @@ where
 
 fn bench_euclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaselineEuclidean + RunNumKongEuclidean + RunNalgebraEuclidean + RunNdarrayEuclidean + 'static,
+    T: nk::NumberLike
+        + RunBaselineEuclidean
+        + RunNumKongEuclidean
+        + RunNalgebraEuclidean
+        + RunNdarrayEuclidean
+        + 'static,
 {
     let name = format!("similarity/euclidean/{dtype}");
     if !settings.selects(&name) {
@@ -932,7 +936,7 @@ where
 
 fn bench_dot_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaselineDot + RunNumKongDot + RunNalgebraDot + RunNdarrayDot + RunBlasDot + 'static,
+    T: nk::NumberLike + RunBaselineDot + RunNumKongDot + RunNalgebraDot + RunNdarrayDot + RunBlasDot + 'static,
 {
     let name = format!("similarity/dot/{dtype}");
     if !settings.selects(&name) {
@@ -954,7 +958,11 @@ where
 
 fn bench_kullbackleibler_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaselineKullbackLeibler + RunNumKongKullbackLeibler + RunNdarrayStatsKullbackLeibler + 'static,
+    T: nk::NumberLike
+        + RunBaselineKullbackLeibler
+        + RunNumKongKullbackLeibler
+        + RunNdarrayStatsKullbackLeibler
+        + 'static,
 {
     let name = format!("similarity/kullbackleibler/{dtype}");
     if !settings.selects(&name) {
@@ -974,7 +982,7 @@ where
 
 fn bench_jensenshannon_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaselineJensenShannon + RunNumKongJensenShannon + 'static,
+    T: nk::NumberLike + RunBaselineJensenShannon + RunNumKongJensenShannon + 'static,
 {
     let name = format!("similarity/jensenshannon/{dtype}");
     if !settings.selects(&name) {
@@ -1001,12 +1009,12 @@ pub fn bench_euclidean(c: &mut Criterion, settings: &Settings) {
     bench_euclidean_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_euclidean_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_euclidean_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_euclidean_dtype::<f16>(c, settings, "f16", FLOATS);
-    bench_euclidean_dtype::<bf16>(c, settings, "bf16", FLOATS);
-    bench_euclidean_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
-    bench_euclidean_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
-    bench_euclidean_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
-    bench_euclidean_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
+    bench_euclidean_dtype::<nk::f16>(c, settings, "f16", FLOATS);
+    bench_euclidean_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
+    bench_euclidean_dtype::<nk::e4m3>(c, settings, "e4m3", FLOATS);
+    bench_euclidean_dtype::<nk::e5m2>(c, settings, "e5m2", FLOATS);
+    bench_euclidean_dtype::<nk::e2m3>(c, settings, "e2m3", FLOATS);
+    bench_euclidean_dtype::<nk::e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark squared Euclidean distance
@@ -1015,12 +1023,12 @@ pub fn bench_sqeuclidean(c: &mut Criterion, settings: &Settings) {
     bench_sqeuclidean_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_sqeuclidean_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_sqeuclidean_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_sqeuclidean_dtype::<f16>(c, settings, "f16", FLOATS);
-    bench_sqeuclidean_dtype::<bf16>(c, settings, "bf16", FLOATS);
-    bench_sqeuclidean_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
-    bench_sqeuclidean_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
-    bench_sqeuclidean_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
-    bench_sqeuclidean_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
+    bench_sqeuclidean_dtype::<nk::f16>(c, settings, "f16", FLOATS);
+    bench_sqeuclidean_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
+    bench_sqeuclidean_dtype::<nk::e4m3>(c, settings, "e4m3", FLOATS);
+    bench_sqeuclidean_dtype::<nk::e5m2>(c, settings, "e5m2", FLOATS);
+    bench_sqeuclidean_dtype::<nk::e2m3>(c, settings, "e2m3", FLOATS);
+    bench_sqeuclidean_dtype::<nk::e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark angular distance
@@ -1029,12 +1037,12 @@ pub fn bench_angular(c: &mut Criterion, settings: &Settings) {
     bench_angular_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_angular_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_angular_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_angular_dtype::<f16>(c, settings, "f16", FLOATS);
-    bench_angular_dtype::<bf16>(c, settings, "bf16", FLOATS);
-    bench_angular_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
-    bench_angular_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
-    bench_angular_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
-    bench_angular_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
+    bench_angular_dtype::<nk::f16>(c, settings, "f16", FLOATS);
+    bench_angular_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
+    bench_angular_dtype::<nk::e4m3>(c, settings, "e4m3", FLOATS);
+    bench_angular_dtype::<nk::e5m2>(c, settings, "e5m2", FLOATS);
+    bench_angular_dtype::<nk::e2m3>(c, settings, "e2m3", FLOATS);
+    bench_angular_dtype::<nk::e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark dot product
@@ -1043,12 +1051,12 @@ pub fn bench_dot(c: &mut Criterion, settings: &Settings) {
     bench_dot_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_dot_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_dot_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_dot_dtype::<f16>(c, settings, "f16", FLOATS);
-    bench_dot_dtype::<bf16>(c, settings, "bf16", FLOATS);
-    bench_dot_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
-    bench_dot_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
-    bench_dot_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
-    bench_dot_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
+    bench_dot_dtype::<nk::f16>(c, settings, "f16", FLOATS);
+    bench_dot_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
+    bench_dot_dtype::<nk::e4m3>(c, settings, "e4m3", FLOATS);
+    bench_dot_dtype::<nk::e5m2>(c, settings, "e5m2", FLOATS);
+    bench_dot_dtype::<nk::e2m3>(c, settings, "e2m3", FLOATS);
+    bench_dot_dtype::<nk::e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark Hamming distance
@@ -1056,11 +1064,11 @@ pub fn bench_hamming(c: &mut Criterion, settings: &Settings) {
     let byte_count = settings.dims.div_ceil(8);
     if settings.selects("similarity/hamming/u1x8") {
         let mut group = c.benchmark_group("similarity/hamming/u1x8");
-        let vector_a = vec![u1x8::new(0xAA); byte_count];
-        let vector_b = vec![u1x8::new(0x55); byte_count];
+        let vector_a = vec![nk::u1x8::new(0xAA); byte_count];
+        let vector_b = vec![nk::u1x8::new(0x55); byte_count];
         group.throughput(Throughput::Bytes(byte_count as u64));
         group.bench_function("numkong", |bench| {
-            bench.iter(|| black_box(Hamming::hamming(&vector_a, &vector_b)))
+            bench.iter(|| black_box(nk::Hamming::hamming(&vector_a, &vector_b)))
         });
         group.bench_function("baseline", |bench| {
             bench.iter(|| black_box(baseline_hamming_u1x8(&vector_a, &vector_b)))
@@ -1074,11 +1082,11 @@ pub fn bench_jaccard(c: &mut Criterion, settings: &Settings) {
     let byte_count = settings.dims.div_ceil(8);
     if settings.selects("similarity/jaccard/u1x8") {
         let mut group = c.benchmark_group("similarity/jaccard/u1x8");
-        let vector_a = vec![u1x8::new(0xAA); byte_count];
-        let vector_b = vec![u1x8::new(0x55); byte_count];
+        let vector_a = vec![nk::u1x8::new(0xAA); byte_count];
+        let vector_b = vec![nk::u1x8::new(0x55); byte_count];
         group.throughput(Throughput::Bytes(byte_count as u64));
         group.bench_function("numkong", |bench| {
-            bench.iter(|| black_box(Jaccard::jaccard(&vector_a, &vector_b)))
+            bench.iter(|| black_box(nk::Jaccard::jaccard(&vector_a, &vector_b)))
         });
         group.bench_function("baseline", |bench| {
             bench.iter(|| black_box(baseline_jaccard_u1x8(&vector_a, &vector_b)))
@@ -1167,16 +1175,16 @@ mod tests {
 
     #[test]
     fn hamming_baseline_correctness() {
-        let a = vec![u1x8::new(0b11110000)];
-        let b = vec![u1x8::new(0b10100000)];
+        let a = vec![nk::u1x8::new(0b11110000)];
+        let b = vec![nk::u1x8::new(0b10100000)];
         // XOR = 0b01010000, popcount = 2
         assert_eq!(baseline_hamming_u1x8(&a, &b), Some(2));
     }
 
     #[test]
     fn jaccard_baseline_correctness() {
-        let a = vec![u1x8::new(0b11110000)];
-        let b = vec![u1x8::new(0b11000000)];
+        let a = vec![nk::u1x8::new(0b11110000)];
+        let b = vec![nk::u1x8::new(0b11000000)];
         // intersection = 0b11000000, popcount = 2
         // union = 0b11110000, popcount = 4
         // jaccard = 1 - 2/4 = 0.5
@@ -1201,7 +1209,7 @@ mod tests {
 
     #[test]
     fn sqeuclidean_nalgebra_and_ndarray_match_numkong() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (a, b) = ([1.0f64, 2.0, 3.0], [4.0f64, 6.0, 3.0]);
         let numkong = f64::sqeuclidean(&a, &b).unwrap();
         let nalgebra =
@@ -1212,7 +1220,7 @@ mod tests {
 
     #[test]
     fn kullbackleibler_ndarray_stats_matches_numkong() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (p, q) = ([0.1f64, 0.2, 0.3, 0.4], [0.25f64, 0.25, 0.25, 0.25]);
         let numkong = f64::kullbackleibler(&p, &q).unwrap();
         let p_array = ndarray::Array1::from(p.to_vec());
@@ -1227,7 +1235,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("similarity");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

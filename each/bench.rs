@@ -18,7 +18,7 @@ use std::ops::{Add, Mul};
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray::Zip;
-use numkong::{bf16, f16, Capabilities, EachFma, EachScale, EachSum, NumberLike};
+use numkong as nk;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -200,42 +200,42 @@ impl RunBaseline for i8 {
     }
 }
 
-impl RunBaseline for f16 {}
-impl RunBaseline for bf16 {}
+impl RunBaseline for nk::f16 {}
+impl RunBaseline for nk::bf16 {}
 
 trait RunNumKong: Sized {
     fn run(_op: EachOp, _group: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self], _c: &[Self]) {}
 }
 
 /// Times NumKong's `op` over `a`, `b` and `c`, with the affine scalars `alpha` and `beta`.
-fn run_numkong<T: EachSum + EachScale + EachFma<Scalar = <T as EachScale>::Scalar> + Clone>(
+fn run_numkong<T: nk::EachSum + nk::EachScale + nk::EachFma<Scalar = <T as nk::EachScale>::Scalar> + Clone>(
     op: EachOp,
     group: &mut BenchmarkGroup<'_, WallTime>,
     a: &[T],
     b: &[T],
     c: &[T],
-    alpha: <T as EachScale>::Scalar,
-    beta: <T as EachScale>::Scalar,
+    alpha: <T as nk::EachScale>::Scalar,
+    beta: <T as nk::EachScale>::Scalar,
 ) where
-    <T as EachScale>::Scalar: Copy,
+    <T as nk::EachScale>::Scalar: Copy,
 {
     let mut out = a.to_vec();
     let _ = match op {
         EachOp::Sum => group.bench_function("numkong", |bench| {
             bench.iter(|| {
-                EachSum::each_sum(a, b, &mut out).expect("each_sum failed");
+                nk::EachSum::each_sum(a, b, &mut out).expect("each_sum failed");
                 black_box(&out);
             })
         }),
         EachOp::Scale => group.bench_function("numkong", |bench| {
             bench.iter(|| {
-                EachScale::each_scale(a, alpha, beta, &mut out).expect("each_scale failed");
+                nk::EachScale::each_scale(a, alpha, beta, &mut out).expect("each_scale failed");
                 black_box(&out);
             })
         }),
         EachOp::Fma => group.bench_function("numkong", |bench| {
             bench.iter(|| {
-                EachFma::each_fma(a, b, c, alpha, beta, &mut out).expect("each_fma failed");
+                nk::EachFma::each_fma(a, b, c, alpha, beta, &mut out).expect("each_fma failed");
                 black_box(&out);
             })
         }),
@@ -254,14 +254,14 @@ impl RunNumKong for f64 {
     }
 }
 
-impl RunNumKong for f16 {
-    fn run(op: EachOp, group: &mut BenchmarkGroup<'_, WallTime>, a: &[f16], b: &[f16], c: &[f16]) {
+impl RunNumKong for nk::f16 {
+    fn run(op: EachOp, group: &mut BenchmarkGroup<'_, WallTime>, a: &[nk::f16], b: &[nk::f16], c: &[nk::f16]) {
         run_numkong(op, group, a, b, c, 2.5f32, 0.5f32);
     }
 }
 
-impl RunNumKong for bf16 {
-    fn run(op: EachOp, group: &mut BenchmarkGroup<'_, WallTime>, a: &[bf16], b: &[bf16], c: &[bf16]) {
+impl RunNumKong for nk::bf16 {
+    fn run(op: EachOp, group: &mut BenchmarkGroup<'_, WallTime>, a: &[nk::bf16], b: &[nk::bf16], c: &[nk::bf16]) {
         run_numkong(op, group, a, b, c, 2.5f32, 0.5f32);
     }
 }
@@ -348,8 +348,8 @@ impl RunNdarray for f64 {
     }
 }
 
-impl RunNdarray for f16 {}
-impl RunNdarray for bf16 {}
+impl RunNdarray for nk::f16 {}
+impl RunNdarray for nk::bf16 {}
 impl RunNdarray for i8 {}
 
 trait RunNalgebra: Sized {
@@ -416,8 +416,8 @@ impl RunNalgebra for f64 {
     }
 }
 
-impl RunNalgebra for f16 {}
-impl RunNalgebra for bf16 {}
+impl RunNalgebra for nk::f16 {}
+impl RunNalgebra for nk::bf16 {}
 impl RunNalgebra for i8 {}
 
 // endregion
@@ -426,7 +426,7 @@ impl RunNalgebra for i8 {}
 
 fn bench_each_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: EachOp, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunBaseline + RunNumKong + RunNdarray + RunNalgebra + 'static,
+    T: nk::NumberLike + RunBaseline + RunNumKong + RunNdarray + RunNalgebra + 'static,
 {
     let name = format!("each/{}/{}", op.slug(), dtype);
     if !settings.selects(&name) {
@@ -459,24 +459,24 @@ where
 pub fn bench_sum(c: &mut Criterion, settings: &Settings) {
     bench_each_op_dtype::<f32>(c, settings, EachOp::Sum, "f32", FLOATS);
     bench_each_op_dtype::<f64>(c, settings, EachOp::Sum, "f64", FLOATS);
-    bench_each_op_dtype::<f16>(c, settings, EachOp::Sum, "f16", FLOATS);
-    bench_each_op_dtype::<bf16>(c, settings, EachOp::Sum, "bf16", FLOATS);
+    bench_each_op_dtype::<nk::f16>(c, settings, EachOp::Sum, "f16", FLOATS);
+    bench_each_op_dtype::<nk::bf16>(c, settings, EachOp::Sum, "bf16", FLOATS);
     bench_each_op_dtype::<i8>(c, settings, EachOp::Sum, "i8", SIGNED);
 }
 
 pub fn bench_scale(c: &mut Criterion, settings: &Settings) {
     bench_each_op_dtype::<f32>(c, settings, EachOp::Scale, "f32", FLOATS);
     bench_each_op_dtype::<f64>(c, settings, EachOp::Scale, "f64", FLOATS);
-    bench_each_op_dtype::<f16>(c, settings, EachOp::Scale, "f16", FLOATS);
-    bench_each_op_dtype::<bf16>(c, settings, EachOp::Scale, "bf16", FLOATS);
+    bench_each_op_dtype::<nk::f16>(c, settings, EachOp::Scale, "f16", FLOATS);
+    bench_each_op_dtype::<nk::bf16>(c, settings, EachOp::Scale, "bf16", FLOATS);
     bench_each_op_dtype::<i8>(c, settings, EachOp::Scale, "i8", SIGNED);
 }
 
 pub fn bench_fma(c: &mut Criterion, settings: &Settings) {
     bench_each_op_dtype::<f32>(c, settings, EachOp::Fma, "f32", FLOATS);
     bench_each_op_dtype::<f64>(c, settings, EachOp::Fma, "f64", FLOATS);
-    bench_each_op_dtype::<f16>(c, settings, EachOp::Fma, "f16", FLOATS);
-    bench_each_op_dtype::<bf16>(c, settings, EachOp::Fma, "bf16", FLOATS);
+    bench_each_op_dtype::<nk::f16>(c, settings, EachOp::Fma, "f16", FLOATS);
+    bench_each_op_dtype::<nk::bf16>(c, settings, EachOp::Fma, "bf16", FLOATS);
     bench_each_op_dtype::<i8>(c, settings, EachOp::Fma, "i8", SIGNED);
 }
 
@@ -521,7 +521,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("each");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

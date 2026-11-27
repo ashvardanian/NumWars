@@ -118,6 +118,11 @@ try:
 except ImportError:
     HAS_ML_DTYPES = False
 
+try:
+    from tabulate import tabulate
+except ImportError:
+    tabulate = None
+
 
 # region: Settings
 
@@ -433,32 +438,23 @@ def print_results_table(results: list[dict], headers: list[str] | None = None) -
         results: List of result dictionaries
         headers: Optional list of column headers (auto-detected if None)
     """
-    try:
-        from tabulate import tabulate
+    if not results:
+        print("No results to display")
+        return
 
-        if not results:
-            print("No results to display")
-            return
+    if headers is None:
+        headers = list(results[0].keys())
 
-        if headers is None:
-            headers = list(results[0].keys())
-
+    if tabulate is not None:
         rows = [[r.get(h, "") for h in headers] for r in results]
-
         print(tabulate(rows, headers=headers, tablefmt="github"))
-    except ImportError:
-        if not results:
-            print("No results to display")
-            return
+        return
 
-        if headers is None:
-            headers = list(results[0].keys())
+    print(" | ".join(headers))
+    print("-" * (sum(len(h) for h in headers) + 3 * (len(headers) - 1)))
 
-        print(" | ".join(headers))
-        print("-" * (sum(len(h) for h in headers) + 3 * (len(headers) - 1)))
-
-        for r in results:
-            print(" | ".join(str(r.get(h, "")) for h in headers))
+    for r in results:
+        print(" | ".join(str(r.get(h, "")) for h in headers))
 
 
 # endregion

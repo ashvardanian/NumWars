@@ -44,12 +44,8 @@ use std::hint::black_box;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use faer::linalg::matmul::triangular::BlockStructure;
-use numkong::prelude::*;
-#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-use numkong::UnifiedAllocator;
-use numkong::{
-    bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2, Capabilities, Dots, StorageElement, SymmetricDotsOps,
-};
+use nk::prelude::*;
+use numkong as nk;
 
 #[cfg(feature = "cuda")]
 use numwars::devices::cuda;
@@ -115,7 +111,7 @@ impl WrapMatrixMultiply for f64 {
 
 // region: Per-Library Run Traits
 
-trait RunNumKong: Dots + Clone + Send + Sync + Sized
+trait RunNumKong: nk::Dots + Clone + Send + Sync + Sized
 where
     Self::Accumulator: Clone + Default + Send + Sync + 'static,
 {
@@ -159,7 +155,7 @@ where
             None => {
                 group.bench_function("numkong", |bench| {
                     bench.iter(|| {
-                        a.dots_symmetric_into(&mut c_out).expect("symmetric matmul failed");
+                        nk::SymmetricDotsOps::dots_symmetric_into(&a, &mut c_out).expect("symmetric matmul failed");
                     })
                 });
             }
@@ -170,16 +166,16 @@ impl RunNumKong for f32 {}
 impl RunNumKong for f64 {}
 impl RunNumKong for i8 {}
 impl RunNumKong for u8 {}
-impl RunNumKong for bf16 {}
-impl RunNumKong for f16 {}
-impl RunNumKong for e4m3 {}
-impl RunNumKong for e5m2 {}
-impl RunNumKong for e2m3 {}
-impl RunNumKong for e3m2 {}
-impl RunNumKong for e2m1x2 {}
-impl RunNumKong for i4x2 {}
-impl RunNumKong for u4x2 {}
-impl RunNumKong for u1x8 {}
+impl RunNumKong for nk::bf16 {}
+impl RunNumKong for nk::f16 {}
+impl RunNumKong for nk::e4m3 {}
+impl RunNumKong for nk::e5m2 {}
+impl RunNumKong for nk::e2m3 {}
+impl RunNumKong for nk::e3m2 {}
+impl RunNumKong for nk::e2m1x2 {}
+impl RunNumKong for nk::i4x2 {}
+impl RunNumKong for nk::u4x2 {}
+impl RunNumKong for nk::u1x8 {}
 
 trait RunMatrixMultiply: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _m: usize, _n: usize, _k: usize, _v: Self) {}
@@ -233,16 +229,16 @@ impl RunMatrixMultiply for f64 {
 }
 impl RunMatrixMultiply for i8 {}
 impl RunMatrixMultiply for u8 {}
-impl RunMatrixMultiply for bf16 {}
-impl RunMatrixMultiply for f16 {}
-impl RunMatrixMultiply for e4m3 {}
-impl RunMatrixMultiply for e5m2 {}
-impl RunMatrixMultiply for e2m3 {}
-impl RunMatrixMultiply for e3m2 {}
-impl RunMatrixMultiply for e2m1x2 {}
-impl RunMatrixMultiply for i4x2 {}
-impl RunMatrixMultiply for u4x2 {}
-impl RunMatrixMultiply for u1x8 {}
+impl RunMatrixMultiply for nk::bf16 {}
+impl RunMatrixMultiply for nk::f16 {}
+impl RunMatrixMultiply for nk::e4m3 {}
+impl RunMatrixMultiply for nk::e5m2 {}
+impl RunMatrixMultiply for nk::e2m3 {}
+impl RunMatrixMultiply for nk::e3m2 {}
+impl RunMatrixMultiply for nk::e2m1x2 {}
+impl RunMatrixMultiply for nk::i4x2 {}
+impl RunMatrixMultiply for nk::u4x2 {}
+impl RunMatrixMultiply for nk::u1x8 {}
 
 trait RunNdarray: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _m: usize, _n: usize, _k: usize, _v: Self) {}
@@ -299,16 +295,16 @@ impl RunNdarray for i8 {
     }
 }
 impl RunNdarray for u8 {}
-impl RunNdarray for bf16 {}
-impl RunNdarray for f16 {}
-impl RunNdarray for e4m3 {}
-impl RunNdarray for e5m2 {}
-impl RunNdarray for e2m3 {}
-impl RunNdarray for e3m2 {}
-impl RunNdarray for e2m1x2 {}
-impl RunNdarray for i4x2 {}
-impl RunNdarray for u4x2 {}
-impl RunNdarray for u1x8 {}
+impl RunNdarray for nk::bf16 {}
+impl RunNdarray for nk::f16 {}
+impl RunNdarray for nk::e4m3 {}
+impl RunNdarray for nk::e5m2 {}
+impl RunNdarray for nk::e2m3 {}
+impl RunNdarray for nk::e3m2 {}
+impl RunNdarray for nk::e2m1x2 {}
+impl RunNdarray for nk::i4x2 {}
+impl RunNdarray for nk::u4x2 {}
+impl RunNdarray for nk::u1x8 {}
 
 trait RunNalgebra: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _m: usize, _n: usize, _k: usize, _v: Self) {}
@@ -370,16 +366,16 @@ impl RunNalgebra for i8 {
     }
 }
 impl RunNalgebra for u8 {}
-impl RunNalgebra for bf16 {}
-impl RunNalgebra for f16 {}
-impl RunNalgebra for e4m3 {}
-impl RunNalgebra for e5m2 {}
-impl RunNalgebra for e2m3 {}
-impl RunNalgebra for e3m2 {}
-impl RunNalgebra for e2m1x2 {}
-impl RunNalgebra for i4x2 {}
-impl RunNalgebra for u4x2 {}
-impl RunNalgebra for u1x8 {}
+impl RunNalgebra for nk::bf16 {}
+impl RunNalgebra for nk::f16 {}
+impl RunNalgebra for nk::e4m3 {}
+impl RunNalgebra for nk::e5m2 {}
+impl RunNalgebra for nk::e2m3 {}
+impl RunNalgebra for nk::e3m2 {}
+impl RunNalgebra for nk::e2m1x2 {}
+impl RunNalgebra for nk::i4x2 {}
+impl RunNalgebra for nk::u4x2 {}
+impl RunNalgebra for nk::u1x8 {}
 
 trait RunFaer: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _m: usize, _n: usize, _k: usize, _v: Self, _par: faer::Par) {}
@@ -447,16 +443,16 @@ impl RunFaer for f64 {
 }
 impl RunFaer for i8 {}
 impl RunFaer for u8 {}
-impl RunFaer for bf16 {}
-impl RunFaer for f16 {}
-impl RunFaer for e4m3 {}
-impl RunFaer for e5m2 {}
-impl RunFaer for e2m3 {}
-impl RunFaer for e3m2 {}
-impl RunFaer for e2m1x2 {}
-impl RunFaer for i4x2 {}
-impl RunFaer for u4x2 {}
-impl RunFaer for u1x8 {}
+impl RunFaer for nk::bf16 {}
+impl RunFaer for nk::f16 {}
+impl RunFaer for nk::e4m3 {}
+impl RunFaer for nk::e5m2 {}
+impl RunFaer for nk::e2m3 {}
+impl RunFaer for nk::e3m2 {}
+impl RunFaer for nk::e2m1x2 {}
+impl RunFaer for nk::i4x2 {}
+impl RunFaer for nk::u4x2 {}
+impl RunFaer for nk::u1x8 {}
 
 // endregion
 
@@ -464,7 +460,7 @@ impl RunFaer for u1x8 {}
 
 fn bench_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
 where
-    T: Dots + Clone + Send + Sync + RunNumKong + RunMatrixMultiply + RunNdarray + RunNalgebra + RunFaer,
+    T: nk::Dots + Clone + Send + Sync + RunNumKong + RunMatrixMultiply + RunNdarray + RunNalgebra + RunFaer,
     T::Accumulator: Clone + Default + Send + Sync + 'static,
 {
     let (m, n, k) = (settings.dims_height, settings.dims_width, settings.dims_depth);
@@ -504,16 +500,16 @@ fn bench_dots(c: &mut Criterion, settings: &Settings) {
     bench_dtype(c, settings, "f64", 1.0f64);
     bench_dtype(c, settings, "i8", 1i8);
     bench_dtype(c, settings, "u8", 1u8);
-    bench_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_dtype(c, settings, "f16", f16::from_f32(1.0));
-    bench_dtype(c, settings, "e4m3", e4m3::from_f32(1.0));
-    bench_dtype(c, settings, "e5m2", e5m2::from_f32(1.0));
-    bench_dtype(c, settings, "e2m3", e2m3::from_f32(1.0));
-    bench_dtype(c, settings, "e3m2", e3m2::from_f32(1.0));
-    bench_dtype(c, settings, "e2m1", e2m1x2::one());
-    bench_dtype(c, settings, "i4", i4x2::one());
-    bench_dtype(c, settings, "u4", u4x2::one());
-    bench_dtype(c, settings, "u1", u1x8::one());
+    bench_dtype(c, settings, "bf16", nk::bf16::from_f32(1.0));
+    bench_dtype(c, settings, "f16", nk::f16::from_f32(1.0));
+    bench_dtype(c, settings, "e4m3", nk::e4m3::from_f32(1.0));
+    bench_dtype(c, settings, "e5m2", nk::e5m2::from_f32(1.0));
+    bench_dtype(c, settings, "e2m3", nk::e2m3::from_f32(1.0));
+    bench_dtype(c, settings, "e3m2", nk::e3m2::from_f32(1.0));
+    bench_dtype(c, settings, "e2m1", <nk::e2m1x2 as nk::StorageElement>::one());
+    bench_dtype(c, settings, "i4", <nk::i4x2 as nk::StorageElement>::one());
+    bench_dtype(c, settings, "u4", <nk::u4x2 as nk::StorageElement>::one());
+    bench_dtype(c, settings, "u1", <nk::u1x8 as nk::StorageElement>::one());
 }
 
 // endregion
@@ -528,8 +524,8 @@ const CHECKED_ROWS: usize = 16;
 /// GPU row's first round must match.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn cpu_leading_rows<T: GpuScalar>(
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &Tensor<T, nk::UnifiedAllocator>,
+    b: &Tensor<T, nk::UnifiedAllocator>,
 ) -> Tensor<T::Accumulator> {
     let (rows, depth) = (a.shape()[0].min(CHECKED_ROWS), a.shape()[1]);
     let values = rows * depth / T::dimensions_per_value();
@@ -555,7 +551,7 @@ fn bench_dtype_gpu<T: GpuScalar>(c: &mut Criterion, settings: &Settings, devices
                 println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             };
-            let launch = |product: &mut Tensor<T::Accumulator, UnifiedAllocator>| {
+            let launch = |product: &mut Tensor<T::Accumulator, nk::UnifiedAllocator>| {
                 device
                     .packed(GpuMetric::Dots, &a, &packed, product)
                     .expect("No packed GPU kernel");
@@ -625,15 +621,15 @@ fn bench_dots_gpu(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice])
     bench_dtype_gpu::<f64>(c, settings, devices, "f64");
     bench_dtype_gpu::<i8>(c, settings, devices, "i8");
     bench_dtype_gpu::<u8>(c, settings, devices, "u8");
-    bench_dtype_gpu::<bf16>(c, settings, devices, "bf16");
-    bench_dtype_gpu::<f16>(c, settings, devices, "f16");
-    bench_dtype_gpu::<e4m3>(c, settings, devices, "e4m3");
-    bench_dtype_gpu::<e5m2>(c, settings, devices, "e5m2");
-    bench_dtype_gpu::<e2m3>(c, settings, devices, "e2m3");
-    bench_dtype_gpu::<e3m2>(c, settings, devices, "e3m2");
-    bench_dtype_gpu::<e2m1x2>(c, settings, devices, "e2m1");
-    bench_dtype_gpu::<i4x2>(c, settings, devices, "i4");
-    bench_dtype_gpu::<u4x2>(c, settings, devices, "u4");
+    bench_dtype_gpu::<nk::bf16>(c, settings, devices, "bf16");
+    bench_dtype_gpu::<nk::f16>(c, settings, devices, "f16");
+    bench_dtype_gpu::<nk::e4m3>(c, settings, devices, "e4m3");
+    bench_dtype_gpu::<nk::e5m2>(c, settings, devices, "e5m2");
+    bench_dtype_gpu::<nk::e2m3>(c, settings, devices, "e2m3");
+    bench_dtype_gpu::<nk::e3m2>(c, settings, devices, "e3m2");
+    bench_dtype_gpu::<nk::e2m1x2>(c, settings, devices, "e2m1");
+    bench_dtype_gpu::<nk::i4x2>(c, settings, devices, "i4");
+    bench_dtype_gpu::<nk::u4x2>(c, settings, devices, "u4");
 }
 
 // endregion
@@ -647,7 +643,7 @@ mod tests {
 
     #[test]
     fn dots_symmetric_rows_match_serial_oracle() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (n, k) = (5, 16);
         // Small integers keep every product and sum exact in f32
         let vectors: Vec<f32> = (0..n * k).map(|index| (index * 7 % 11) as f32 - 5.0).collect();
@@ -656,7 +652,7 @@ mod tests {
 
         let numkong_vectors = Tensor::<f32>::from_slice(&vectors, &[n, k]).unwrap();
         let mut numkong_gram = Tensor::<f64>::zeros(&[n, n]).unwrap();
-        numkong_vectors.dots_symmetric_into(&mut numkong_gram).unwrap();
+        nk::SymmetricDotsOps::dots_symmetric_into(&numkong_vectors, &mut numkong_gram).unwrap();
 
         let mut matrixmultiply_gram = vec![0.0f32; n * n];
         f32::matmul(n, k, n, &vectors, &vectors, &mut matrixmultiply_gram);
@@ -688,7 +684,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("dots");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     propagate_thread_count(settings.threads);

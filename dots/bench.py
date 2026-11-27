@@ -51,6 +51,11 @@ except ImportError:
     print("Error: numkong not found. Install with: pip install numkong")
     sys.exit(1)
 
+try:
+    import torch
+except ImportError:
+    torch = None
+
 
 @dataclass
 class BenchmarkResult:
@@ -248,7 +253,6 @@ def gpu_operands(rows: int, depth: int, dtype_str: str, seed: int) -> np.ndarray
 def torch_operands(device: GpuDevice, a_host: np.ndarray, b_host: np.ndarray, dtype_str: str):
     """The bits of `a_host` and `b_host` in PyTorch tensors on a CUDA or ROCm `device`, which PyTorch names
     `cuda:N` for both vendors, sharing one tensor when they are one array."""
-    import torch
 
     def placed(host: np.ndarray):
         bits = torch.from_numpy(host.view(f"u{host.itemsize}"))
@@ -267,8 +271,6 @@ def cpu_leading_rows(a_host: np.ndarray, b_host: np.ndarray, dtype_str: str) -> 
 def numkong_gpu_round(device: GpuDevice, a, b, output_dtype, depth: int, dtype_str: str, symmetric: bool):
     """NumKong's GEMM or SYRK of PyTorch operands on a CUDA or ROCm `device`, with the output it writes and
     synchronizes."""
-    import torch
-
     nk_dtype = numkong_dtype_name(dtype_str)
     output = torch.empty((a.shape[0], b.shape[0]), dtype=getattr(torch, str(output_dtype)), device=a.device)
     a_tensor, output_tensor = nk.from_dlpack(a), nk.from_dlpack(output)
@@ -295,8 +297,6 @@ def benchmark_gpu(
 ) -> list[BenchmarkResult]:
     """NumKong's GEMM or SYRK on `device` and its vendor's rivals, each first round checked against
     NumKong's CPU kernel."""
-    import torch
-
     symmetric = workload == "symmetric"
     if symmetric:
         width = height

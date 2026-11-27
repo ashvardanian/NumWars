@@ -4,6 +4,18 @@ a copy."""
 
 import contextlib
 
+from numwars import GpuDevice
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+try:
+    import mlx.core as mx
+except ImportError:
+    mx = None
+
 # The dtypes MPS and MLX both hold on the GPU, by the name rows carry, and their type in either library.
 DTYPES = {"f32": "float32", "f16": "float16", "bf16": "bfloat16", "i8": "int8"}
 
@@ -14,24 +26,17 @@ NUMKONG_REFUSAL = "NumKong's Python binding runs Metal memory on its CPU kernels
 
 def torch_operand(host, dtype_str: str):
     """The bits of `host` in a PyTorch tensor on MPS."""
-    import torch
-
     return torch.from_numpy(host.view(f"i{host.itemsize}")).view(getattr(torch, DTYPES[dtype_str])).to("mps")
 
 
 def mlx_operand(host, dtype_str: str):
     """The bits of `host` in an MLX array."""
-    import mlx.core as mx
-
     return mx.array(host.view(f"i{host.itemsize}")).view(getattr(mx, DTYPES[dtype_str]))
 
 
 def dots_rivals(dtype_str: str, a_host, b_host) -> dict:
     """The PyTorch and MLX rounds of `C = A × Bᵀ` for `dtype_str`, by library, each with the output it
     writes and synchronizes. MPS has no `torch._scaled_mm`, and MLX multiplies only floats."""
-    import mlx.core as mx
-    import torch
-
     if dtype_str not in DTYPES:
         return {}
     a = torch_operand(a_host, dtype_str)
@@ -55,9 +60,6 @@ def similarities_rivals(metric: str, dtype_str: str, a_host, b_host) -> dict:
     returning its synchronized output: MLX's row norms of `a_host`, product and compiled epilogue over the
     other side's norms computed beforehand, as CuPy races on CUDA, and `torch.cdist` for Euclidean, as MPS
     holds no FP64."""
-    import mlx.core as mx
-    import torch
-
     rounds = {}
     if dtype_str in ("f32", "f16", "bf16"):
         left = mlx_operand(a_host, dtype_str)
@@ -98,14 +100,11 @@ def similarities_rivals(metric: str, dtype_str: str, a_host, b_host) -> dict:
     return rounds
 
 
-def attention_rivals(device, dtype_str: str, hosts, head_dim: int) -> dict:
+def attention_rivals(device: GpuDevice, dtype_str: str, hosts, head_dim: int) -> dict:
     """PyTorch's and MLX's fused scaled-dot-product attention over heads-first copies of the `[rows, heads ×
     depth]` host queries, keys and values, by library slug and row label like `<metal:0>`, each with the
     context its rounds run in and a round returning its synchronized `[1, heads, queries, depth]` output.
     MPS ignores PyTorch's backend choice, so its rows name none."""
-    import mlx.core as mx
-    import torch
-
     if dtype_str not in ("bf16", "f16"):
         return {}
     queries, keys, values = (

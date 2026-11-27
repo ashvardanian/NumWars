@@ -72,6 +72,13 @@ if [ -n "$bench_files" ]; then
     python3 -I .githooks/timed_bodies.py $bench_files || status=1
 fi
 
+# Keeps imports at module scope and Rust reaching NumKong and ForkUnion through `nk::` and `fu::` aliases; see
+# .githooks/imports.py.
+import_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(py|rs)$')
+if [ -n "$import_files" ]; then
+    python3 -I .githooks/imports.py $import_files || status=1
+fi
+
 if git diff --cached --name-only --diff-filter=ACM | grep -qE '\.rs$'; then
     if ! cargo fmt --all -- --check; then
         echo

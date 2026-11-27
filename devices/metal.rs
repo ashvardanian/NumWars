@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 
 use criterion::measurement::WallTime;
 use criterion::BenchmarkGroup;
-use numkong::{f16, Tensor, UnifiedAllocator};
+use numkong as nk;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::ProtocolObject;
 use objc2::AnyThread;
@@ -20,7 +20,7 @@ use crate::{gpu_check, GpuDevice, GpuScalar, GPU_TOLERANCE};
 fn mps_type<Scalar: GpuScalar>() -> Option<MPSDataType> {
     match Scalar::DTYPE {
         <f32 as GpuScalar>::DTYPE => Some(MPSDataType::Float32),
-        <f16 as GpuScalar>::DTYPE => Some(MPSDataType::Float16),
+        <nk::f16 as GpuScalar>::DTYPE => Some(MPSDataType::Float16),
         _ => None,
     }
 }
@@ -57,8 +57,8 @@ pub fn bench_mps<T: GpuScalar>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &nk::Tensor<T, nk::UnifiedAllocator>,
+    b: &nk::Tensor<T, nk::UnifiedAllocator>,
     expected: &[T::Accumulator],
     upper_only: bool,
 ) {
@@ -70,7 +70,7 @@ pub fn bench_mps<T: GpuScalar>(
     let queue = unsafe { &*device.stream.as_raw().cast::<ProtocolObject<dyn MTLCommandQueue>>() };
     let metal = queue.device();
     let mut product =
-        Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
+        nk::Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
     let strides = [a, b].map(|operand| operand.stride_bytes(0) as usize);
     let left = matrix(&metal, a.as_ptr().cast_mut().cast(), [rows, depth], strides[0], input);
     let right = matrix(

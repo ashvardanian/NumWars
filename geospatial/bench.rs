@@ -27,7 +27,7 @@ use criterion::{BenchmarkGroup, Criterion, Throughput};
 use geo::{Distance, Geodesic, Haversine as GeoHaversine, Point as GeoPoint};
 use ndarray::{Array2, Axis};
 use num_traits::{Float, Zero};
-use numkong::{Capabilities, HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};
+use numkong as nk;
 use rand::distr::uniform::SampleUniform;
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt, SeedableRng};
@@ -150,7 +150,7 @@ fn baseline_vincenty<T: Float>(lat1: T, lon1: T, lat2: T, lon2: T) -> T {
 }
 
 /// Squared distance between two Earth-fixed points, exact in `u64` for `i32` centimeters.
-trait BaselineSqEuclidean3D: SqEuclideans3D + Copy {
+trait BaselineSqEuclidean3D: nk::SqEuclideans3D + Copy {
     /// Holds a coordinate difference and a sum of three squares without overflow.
     type Wide: From<Self> + Copy + Zero + Sub<Output = Self::Wide> + Mul<Output = Self::Wide>;
     fn baseline_sqeuclidean3d(a: [Self; 3], b: [Self; 3]) -> Self::Distance;
@@ -311,9 +311,9 @@ pub fn bench_haversines(c: &mut Criterion, settings: &Settings) {
     let columns = Coordinates::random(&mut rng, settings.dims_width);
 
     let ((row_latitudes, row_longitudes), (column_latitudes, column_longitudes)) = (rows.radians(), columns.radians());
-    let row_pack = HaversinesPackedMatrix::new(&row_latitudes, &row_longitudes).expect("Failed to pack rows");
+    let row_pack = nk::HaversinesPackedMatrix::new(&row_latitudes, &row_longitudes).expect("Failed to pack rows");
     let column_pack =
-        HaversinesPackedMatrix::new(&column_latitudes, &column_longitudes).expect("Failed to pack columns");
+        nk::HaversinesPackedMatrix::new(&column_latitudes, &column_longitudes).expect("Failed to pack columns");
     let mut meters = vec![0.0f64; settings.dims_height * settings.dims_width];
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
@@ -348,9 +348,9 @@ pub fn bench_vincentys(c: &mut Criterion, settings: &Settings) {
     let columns = Coordinates::random(&mut rng, settings.dims_width);
 
     let ((row_latitudes, row_longitudes), (column_latitudes, column_longitudes)) = (rows.radians(), columns.radians());
-    let row_pack = VincentysPackedMatrix::new(&row_latitudes, &row_longitudes).expect("Failed to pack rows");
+    let row_pack = nk::VincentysPackedMatrix::new(&row_latitudes, &row_longitudes).expect("Failed to pack rows");
     let column_pack =
-        VincentysPackedMatrix::new(&column_latitudes, &column_longitudes).expect("Failed to pack columns");
+        nk::VincentysPackedMatrix::new(&column_latitudes, &column_longitudes).expect("Failed to pack columns");
     let mut meters = vec![0.0f64; settings.dims_height * settings.dims_width];
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn sqeuclideans3d_ndarray_matches_numkong() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let mut rng = StdRng::seed_from_u64(42);
         let rows = generate_random_points(&mut rng, 5, 637_100_000i32);
         let columns = generate_random_points(&mut rng, 3, 637_100_000i32);
@@ -480,7 +480,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("geospatial");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

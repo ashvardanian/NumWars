@@ -36,6 +36,12 @@ except ImportError:
     print("Error: numkong not found. Install with: pip install numkong")
     sys.exit(1)
 
+try:
+    import scipy.linalg.blas as spb
+    import scipy.spatial.distance as spd
+except ImportError:
+    spb = spd = None
+
 # Suppress floating-point warnings (overflow in half-precision, etc.)
 np.seterr(all="ignore")
 
@@ -127,8 +133,6 @@ def benchmark_numkong_pairwise(
 
 
 def benchmark_scipy_pairwise(metric: str, ndim: int, count: int, dtype_str: str, settings: Settings) -> BenchmarkResult:
-    import scipy.spatial.distance as spd
-
     rng = np.random.default_rng(settings.seed)
     matrices = [random_matrix(count, ndim, dtype_str, rng) for _ in range(NUM_MATRIX_PAIRS_)]
     if count == 1:
@@ -177,8 +181,6 @@ def benchmark_scipy_pairwise(metric: str, ndim: int, count: int, dtype_str: str,
 
 
 def benchmark_scipy_dot_pairwise(ndim: int, count: int, dtype_str: str, settings: Settings) -> BenchmarkResult:
-    import scipy.linalg.blas as spb
-
     rng = np.random.default_rng(settings.seed)
     matrices = [random_matrix(count, ndim, dtype_str, rng) for _ in range(NUM_MATRIX_PAIRS_)]
     if count == 1:

@@ -42,14 +42,9 @@ use criterion::{BenchmarkGroup, Criterion, Throughput};
 use cudarc::{cublaslt::sys::cudaDataType, driver::result as driver};
 use nalgebra::DMatrix;
 use ndarray::Array2;
+use nk::prelude::*;
 use num_traits::Float;
-use numkong::prelude::*;
-use numkong::{
-    bf16, u1x8, Angulars, Capabilities, Euclideans, NumberLike, SymmetricAngularsOps, SymmetricEuclideansOps,
-    SymmetricHammingsOps, SymmetricJaccardsOps,
-};
-#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-use numkong::{e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, StorageElement, UnifiedAllocator};
+use numkong as nk;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -86,7 +81,7 @@ fn euclideans_from_gram<T: Float>(gram: &impl Index<(usize, usize), Output = T>,
 }
 
 /// Copies `count` rows of bits into zero-padded 64-bit words, the layout the baselines below scan.
-fn bit_words(vectors: &[u1x8], count: usize) -> Vec<u64> {
+fn bit_words(vectors: &[nk::u1x8], count: usize) -> Vec<u64> {
     let bytes_per_row = vectors.len() / count;
     let words_per_row = bytes_per_row.div_ceil(8);
     let mut words = vec![0u64; count * words_per_row];
@@ -137,10 +132,10 @@ trait RunNumKongAngulars: Sized {
     fn run_symmetric(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _bs: usize, _dim: usize, _threads: usize) {}
 }
 
-impl<T: Angulars + Clone + Send + Sync + 'static> RunNumKongAngulars for T
+impl<T: nk::Angulars + Clone + Send + Sync + 'static> RunNumKongAngulars for T
 where
     T::Accumulator: Send + Sync,
-    <T as Angulars>::SpatialResult: Send + Sync,
+    <T as nk::Angulars>::SpatialResult: Send + Sync,
 {
     fn run(
         group: &mut BenchmarkGroup<'_, WallTime>,
@@ -193,8 +188,7 @@ where
             None => {
                 group.bench_function("numkong", |bench| {
                     bench.iter(|| {
-                        tensor_a
-                            .angulars_symmetric_into(&mut output)
+                        nk::SymmetricAngularsOps::angulars_symmetric_into(&tensor_a, &mut output)
                             .expect("symmetric angulars failed")
                     })
                 });
@@ -292,7 +286,7 @@ impl RunNdarrayAngulars for f64 {
 
 impl RunNdarrayAngulars for i8 {}
 impl RunNdarrayAngulars for u8 {}
-impl RunNdarrayAngulars for bf16 {}
+impl RunNdarrayAngulars for nk::bf16 {}
 
 trait RunNalgebraAngulars: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self], _bs: usize, _dim: usize) {}
@@ -387,17 +381,17 @@ impl RunNalgebraAngulars for f64 {
 
 impl RunNalgebraAngulars for i8 {}
 impl RunNalgebraAngulars for u8 {}
-impl RunNalgebraAngulars for bf16 {}
+impl RunNalgebraAngulars for nk::bf16 {}
 
 trait RunNumKongEuclideans: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self], _bs: usize, _dim: usize, _threads: usize) {}
     fn run_symmetric(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _bs: usize, _dim: usize, _threads: usize) {}
 }
 
-impl<T: Euclideans + Clone + Send + Sync + 'static> RunNumKongEuclideans for T
+impl<T: nk::Euclideans + Clone + Send + Sync + 'static> RunNumKongEuclideans for T
 where
     T::Accumulator: Send + Sync,
-    <T as Euclideans>::SpatialResult: Send + Sync,
+    <T as nk::Euclideans>::SpatialResult: Send + Sync,
 {
     fn run(
         group: &mut BenchmarkGroup<'_, WallTime>,
@@ -450,8 +444,7 @@ where
             None => {
                 group.bench_function("numkong", |bench| {
                     bench.iter(|| {
-                        tensor_a
-                            .euclideans_symmetric_into(&mut output)
+                        nk::SymmetricEuclideansOps::euclideans_symmetric_into(&tensor_a, &mut output)
                             .expect("symmetric euclideans failed")
                     })
                 });
@@ -551,7 +544,7 @@ impl RunNdarrayEuclideans for f64 {
 
 impl RunNdarrayEuclideans for i8 {}
 impl RunNdarrayEuclideans for u8 {}
-impl RunNdarrayEuclideans for bf16 {}
+impl RunNdarrayEuclideans for nk::bf16 {}
 
 trait RunNalgebraEuclideans: Sized {
     fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self], _bs: usize, _dim: usize) {}
@@ -648,7 +641,7 @@ impl RunNalgebraEuclideans for f64 {
 
 impl RunNalgebraEuclideans for i8 {}
 impl RunNalgebraEuclideans for u8 {}
-impl RunNalgebraEuclideans for bf16 {}
+impl RunNalgebraEuclideans for nk::bf16 {}
 
 // endregion
 
@@ -661,7 +654,7 @@ fn symmetric_throughput(count: usize, depth: usize) -> Throughput {
 
 fn bench_angulars_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunNumKongAngulars + RunNdarrayAngulars + RunNalgebraAngulars + 'static,
+    T: nk::NumberLike + RunNumKongAngulars + RunNdarrayAngulars + RunNalgebraAngulars + 'static,
 {
     let (batch_size, dimension) = (settings.batch_size(), settings.dims);
     let total_elements = batch_size * dimension;
@@ -696,7 +689,7 @@ where
 
 fn bench_euclideans_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: NumberLike + RunNumKongEuclideans + RunNdarrayEuclideans + RunNalgebraEuclideans + 'static,
+    T: nk::NumberLike + RunNumKongEuclideans + RunNdarrayEuclideans + RunNalgebraEuclideans + 'static,
 {
     let (batch_size, dimension) = (settings.batch_size(), settings.dims);
     let total_elements = batch_size * dimension;
@@ -739,7 +732,7 @@ pub fn bench_angulars(c: &mut Criterion, settings: &Settings) {
     bench_angulars_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_angulars_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_angulars_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_angulars_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_angulars_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
 }
 
 /// Benchmark N×M Euclidean distance matrix.
@@ -748,7 +741,7 @@ pub fn bench_euclideans(c: &mut Criterion, settings: &Settings) {
     bench_euclideans_dtype::<f64>(c, settings, "f64", FLOATS);
     bench_euclideans_dtype::<i8>(c, settings, "i8", SIGNED);
     bench_euclideans_dtype::<u8>(c, settings, "u8", UNSIGNED);
-    bench_euclideans_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_euclideans_dtype::<nk::bf16>(c, settings, "bf16", FLOATS);
 }
 
 /// Benchmark N×M Hamming distance matrix.
@@ -760,14 +753,14 @@ pub fn bench_hammings(c: &mut Criterion, settings: &Settings) {
     if settings.selects("similarities/hammings/u1x8") {
         let mut group = c.benchmark_group("similarities/hammings/u1x8");
         let total_bytes = batch_size * byte_count;
-        let matrix_a_data = vec![u1x8::new(0xAA); total_bytes];
-        let matrix_b_data = vec![u1x8::new(0x55); total_bytes];
+        let matrix_a_data = vec![nk::u1x8::new(0xAA); total_bytes];
+        let matrix_b_data = vec![nk::u1x8::new(0x55); total_bytes];
         group.throughput(Throughput::Bytes((total_bytes * 2) as u64));
 
-        let tensor_a =
-            Tensor::<u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension]).expect("Failed to create tensor A");
-        let tensor_b =
-            Tensor::<u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension]).expect("Failed to create tensor B");
+        let tensor_a = Tensor::<nk::u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension])
+            .expect("Failed to create tensor A");
+        let tensor_b = Tensor::<nk::u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension])
+            .expect("Failed to create tensor B");
 
         let mut output = Tensor::<u32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
@@ -797,11 +790,11 @@ pub fn bench_hammings(c: &mut Criterion, settings: &Settings) {
 
     if settings.selects("similarities/symmetric/hammings/u1x8") {
         let mut group = c.benchmark_group("similarities/symmetric/hammings/u1x8");
-        let matrix_a_data = vec![u1x8::new(0xAA); batch_size * byte_count];
+        let matrix_a_data = vec![nk::u1x8::new(0xAA); batch_size * byte_count];
         group.throughput(symmetric_throughput(batch_size, dimension));
 
-        let tensor_a =
-            Tensor::<u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension]).expect("Failed to create tensor A");
+        let tensor_a = Tensor::<nk::u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension])
+            .expect("Failed to create tensor A");
         let mut output = Tensor::<u32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
             Some(mut pool) => {
@@ -816,8 +809,7 @@ pub fn bench_hammings(c: &mut Criterion, settings: &Settings) {
             None => {
                 group.bench_function("numkong", |bench| {
                     bench.iter(|| {
-                        tensor_a
-                            .hammings_symmetric_into(&mut output)
+                        nk::SymmetricHammingsOps::hammings_symmetric_into(&tensor_a, &mut output)
                             .expect("symmetric hammings failed")
                     })
                 });
@@ -845,14 +837,14 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
     if settings.selects("similarities/jaccards/u1x8") {
         let mut group = c.benchmark_group("similarities/jaccards/u1x8");
         let total_bytes = batch_size * byte_count;
-        let matrix_a_data = vec![u1x8::new(0xAA); total_bytes];
-        let matrix_b_data = vec![u1x8::new(0x55); total_bytes];
+        let matrix_a_data = vec![nk::u1x8::new(0xAA); total_bytes];
+        let matrix_b_data = vec![nk::u1x8::new(0x55); total_bytes];
         group.throughput(Throughput::Bytes((total_bytes * 2) as u64));
 
-        let tensor_a =
-            Tensor::<u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension]).expect("Failed to create tensor A");
-        let tensor_b =
-            Tensor::<u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension]).expect("Failed to create tensor B");
+        let tensor_a = Tensor::<nk::u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension])
+            .expect("Failed to create tensor A");
+        let tensor_b = Tensor::<nk::u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension])
+            .expect("Failed to create tensor B");
 
         let mut output = Tensor::<f32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
@@ -882,11 +874,11 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
 
     if settings.selects("similarities/symmetric/jaccards/u1x8") {
         let mut group = c.benchmark_group("similarities/symmetric/jaccards/u1x8");
-        let matrix_a_data = vec![u1x8::new(0xAA); batch_size * byte_count];
+        let matrix_a_data = vec![nk::u1x8::new(0xAA); batch_size * byte_count];
         group.throughput(symmetric_throughput(batch_size, dimension));
 
-        let tensor_a =
-            Tensor::<u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension]).expect("Failed to create tensor A");
+        let tensor_a = Tensor::<nk::u1x8>::from_slice(&matrix_a_data, &[batch_size, dimension])
+            .expect("Failed to create tensor A");
         let mut output = Tensor::<f32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
             Some(mut pool) => {
@@ -901,8 +893,7 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
             None => {
                 group.bench_function("numkong", |bench| {
                     bench.iter(|| {
-                        tensor_a
-                            .jaccards_symmetric_into(&mut output)
+                        nk::SymmetricJaccardsOps::jaccards_symmetric_into(&tensor_a, &mut output)
                             .expect("symmetric jaccards failed")
                     })
                 });
@@ -954,8 +945,8 @@ type Rival<T> = fn(
     &str,
     &GpuDevice,
     GpuMetric,
-    &Tensor<T, UnifiedAllocator>,
-    &Tensor<T, UnifiedAllocator>,
+    &Tensor<T, nk::UnifiedAllocator>,
+    &Tensor<T, nk::UnifiedAllocator>,
     &[f64],
     bool,
 );
@@ -965,13 +956,13 @@ type Rival<T> = fn(
 /// keeps norms computed beforehand, as NumKong's packing does. A SYRK group's rival computes the full
 /// product, as the CPU rivals do.
 #[cfg(feature = "cuda")]
-fn bench_cublaslt<T: GpuScalar + NumberLike>(
+fn bench_cublaslt<T: GpuScalar + nk::NumberLike>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
     metric: GpuMetric,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &Tensor<T, nk::UnifiedAllocator>,
+    b: &Tensor<T, nk::UnifiedAllocator>,
     expected: &[f64],
     upper_only: bool,
 ) {
@@ -1021,8 +1012,8 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
     device.synchronize();
     let mut products =
         Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
-    let launch = |products: &mut Tensor<T::Product, UnifiedAllocator>,
-                  row_norms: &mut Tensor<T::Product, UnifiedAllocator>| {
+    let launch = |products: &mut Tensor<T::Product, nk::UnifiedAllocator>,
+                  row_norms: &mut Tensor<T::Product, nk::UnifiedAllocator>| {
         row_norms_gemm.launch(a, a, row_norms);
         gemm.launch(a, b, products);
         let (target, row_pointer) = (products.as_mut_ptr(), row_norms.as_ptr());
@@ -1079,13 +1070,13 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
 /// Performance Shaders have no distance epilogue written for them.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 #[cfg_attr(not(feature = "cuda"), allow(unused_variables))]
-fn bench_rival<T: GpuScalar + NumberLike>(
+fn bench_rival<T: GpuScalar + nk::NumberLike>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
     metric: GpuMetric,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &Tensor<T, nk::UnifiedAllocator>,
+    b: &Tensor<T, nk::UnifiedAllocator>,
     expected: &[f64],
     upper_only: bool,
 ) {
@@ -1100,19 +1091,19 @@ fn bench_rival<T: GpuScalar + NumberLike>(
 }
 
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-fn cpu_angulars<T: Angulars>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
+fn cpu_angulars<T: nk::Angulars>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
     rows.angulars_packed(packed).expect("CPU angulars failed")
 }
 
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-fn cpu_euclideans<T: Euclideans>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
+fn cpu_euclideans<T: nk::Euclideans>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
     rows.euclideans_packed(packed).expect("CPU euclideans failed")
 }
 
 /// GEMM and SYRK groups of `metric` over `T` on each GPU, over random operands in unified memory,
 /// each round synchronized and each first round checked against NumKong's CPU kernel.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-fn bench_metric_gpu<T: GpuScalar, Output: StorageElement + Default + Into<f64>>(
+fn bench_metric_gpu<T: GpuScalar, Output: nk::StorageElement + Default + Into<f64>>(
     c: &mut Criterion,
     settings: &Settings,
     devices: &[GpuDevice],
@@ -1139,7 +1130,7 @@ fn bench_metric_gpu<T: GpuScalar, Output: StorageElement + Default + Into<f64>>(
             };
             let mut distances =
                 Tensor::<Output, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
-            let launch = |distances: &mut Tensor<Output, UnifiedAllocator>| -> Option<()> {
+            let launch = |distances: &mut Tensor<Output, nk::UnifiedAllocator>| -> Option<()> {
                 match &packed {
                     Some(packed) => device.packed(metric, &a, packed, distances),
                     None => device.symmetric(metric, &a, distances),
@@ -1184,8 +1175,8 @@ fn bench_dtype_gpu<T, Output>(
     dtype: &str,
     rival: Option<Rival<T>>,
 ) where
-    T: GpuScalar + Angulars<SpatialResult = Output> + Euclideans<SpatialResult = Output>,
-    Output: StorageElement + Default + Into<f64>,
+    T: GpuScalar + nk::Angulars<SpatialResult = Output> + nk::Euclideans<SpatialResult = Output>,
+    Output: nk::StorageElement + Default + Into<f64>,
 {
     let angulars = (GpuMetric::Angulars, "angulars");
     let euclideans = (GpuMetric::Euclideans, "euclideans");
@@ -1200,15 +1191,15 @@ fn bench_similarities_gpu(c: &mut Criterion, settings: &Settings, devices: &[Gpu
     bench_dtype_gpu::<f64, _>(c, settings, devices, "f64", Some(bench_rival::<f64>));
     bench_dtype_gpu::<i8, _>(c, settings, devices, "i8", Some(bench_rival::<i8>));
     bench_dtype_gpu::<u8, _>(c, settings, devices, "u8", None);
-    bench_dtype_gpu::<bf16, _>(c, settings, devices, "bf16", Some(bench_rival::<bf16>));
-    bench_dtype_gpu::<f16, _>(c, settings, devices, "f16", Some(bench_rival::<f16>));
-    bench_dtype_gpu::<e4m3, _>(c, settings, devices, "e4m3", Some(bench_rival::<e4m3>));
-    bench_dtype_gpu::<e5m2, _>(c, settings, devices, "e5m2", None);
-    bench_dtype_gpu::<e2m3, _>(c, settings, devices, "e2m3", None);
-    bench_dtype_gpu::<e3m2, _>(c, settings, devices, "e3m2", None);
-    bench_dtype_gpu::<e2m1x2, _>(c, settings, devices, "e2m1", None);
-    bench_dtype_gpu::<i4x2, _>(c, settings, devices, "i4", None);
-    bench_dtype_gpu::<u4x2, _>(c, settings, devices, "u4", None);
+    bench_dtype_gpu::<nk::bf16, _>(c, settings, devices, "bf16", Some(bench_rival::<nk::bf16>));
+    bench_dtype_gpu::<nk::f16, _>(c, settings, devices, "f16", Some(bench_rival::<nk::f16>));
+    bench_dtype_gpu::<nk::e4m3, _>(c, settings, devices, "e4m3", Some(bench_rival::<nk::e4m3>));
+    bench_dtype_gpu::<nk::e5m2, _>(c, settings, devices, "e5m2", None);
+    bench_dtype_gpu::<nk::e2m3, _>(c, settings, devices, "e2m3", None);
+    bench_dtype_gpu::<nk::e3m2, _>(c, settings, devices, "e3m2", None);
+    bench_dtype_gpu::<nk::e2m1x2, _>(c, settings, devices, "e2m1", None);
+    bench_dtype_gpu::<nk::i4x2, _>(c, settings, devices, "i4", None);
+    bench_dtype_gpu::<nk::u4x2, _>(c, settings, devices, "u4", None);
 }
 
 // endregion
@@ -1227,9 +1218,9 @@ mod tests {
         (0..count * depth).map(|index| (index * 7 % 11) as f32 - 5.0).collect()
     }
 
-    fn small_bit_vectors(count: usize, depth: usize) -> Vec<u1x8> {
+    fn small_bit_vectors(count: usize, depth: usize) -> Vec<nk::u1x8> {
         (0..count * depth / 8)
-            .map(|index| u1x8::new((index * 37 % 251) as u8))
+            .map(|index| nk::u1x8::new((index * 37 % 251) as u8))
             .collect()
     }
 
@@ -1252,7 +1243,7 @@ mod tests {
 
     #[test]
     fn angulars_symmetric_rows_match_serial_oracle() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 8);
         let vectors = small_vectors(count, depth);
         let dot = |i: usize, j: usize| -> f64 {
@@ -1264,7 +1255,7 @@ mod tests {
 
         let tensor = Tensor::<f32>::from_slice(&vectors, &[count, depth]).unwrap();
         let mut numkong = Tensor::<f64>::zeros(&[count, count]).unwrap();
-        tensor.angulars_symmetric_into(&mut numkong).unwrap();
+        nk::SymmetricAngularsOps::angulars_symmetric_into(&tensor, &mut numkong).unwrap();
         assert_upper_triangle("numkong", count, |index| numkong.as_slice()[index], &expected);
 
         let matrix = Array2::<f32>::from_shape_vec((count, depth), vectors.clone()).unwrap();
@@ -1280,7 +1271,7 @@ mod tests {
 
     #[test]
     fn euclideans_symmetric_rows_match_serial_oracle() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 8);
         let vectors = small_vectors(count, depth);
         let expected = |i: usize, j: usize| -> f64 {
@@ -1292,7 +1283,7 @@ mod tests {
 
         let tensor = Tensor::<f32>::from_slice(&vectors, &[count, depth]).unwrap();
         let mut numkong = Tensor::<f64>::zeros(&[count, count]).unwrap();
-        tensor.euclideans_symmetric_into(&mut numkong).unwrap();
+        nk::SymmetricEuclideansOps::euclideans_symmetric_into(&tensor, &mut numkong).unwrap();
         assert_upper_triangle("numkong", count, |index| numkong.as_slice()[index], &expected);
 
         let matrix = Array2::<f32>::from_shape_vec((count, depth), vectors.clone()).unwrap();
@@ -1308,16 +1299,16 @@ mod tests {
 
     #[test]
     fn hammings_symmetric_rows_match_serial_oracle() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         // 72 bits leave the second 64-bit word of every row partly zero-padded
         let (count, depth) = (5, 72);
         let vectors = small_bit_vectors(count, depth);
         let bit = |row: usize, dimension: usize| vectors[(row * depth + dimension) / 8].bits() >> (dimension % 8) & 1;
         let expected = |i: usize, j: usize| (0..depth).filter(|&d| bit(i, d) != bit(j, d)).count() as f64;
 
-        let tensor = Tensor::<u1x8>::from_slice(&vectors, &[count, depth]).unwrap();
+        let tensor = Tensor::<nk::u1x8>::from_slice(&vectors, &[count, depth]).unwrap();
         let mut numkong = Tensor::<u32>::zeros(&[count, count]).unwrap();
-        tensor.hammings_symmetric_into(&mut numkong).unwrap();
+        nk::SymmetricHammingsOps::hammings_symmetric_into(&tensor, &mut numkong).unwrap();
         assert_upper_triangle("numkong", count, |index| numkong.as_slice()[index] as f64, &expected);
 
         let mut baseline = vec![0u32; count * count];
@@ -1327,7 +1318,7 @@ mod tests {
 
     #[test]
     fn jaccards_symmetric_rows_match_serial_oracle() {
-        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
+        nk::Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 72);
         let vectors = small_bit_vectors(count, depth);
         let bit = |row: usize, dimension: usize| vectors[(row * depth + dimension) / 8].bits() >> (dimension % 8) & 1;
@@ -1337,9 +1328,9 @@ mod tests {
             1.0 - intersection / union
         };
 
-        let tensor = Tensor::<u1x8>::from_slice(&vectors, &[count, depth]).unwrap();
+        let tensor = Tensor::<nk::u1x8>::from_slice(&vectors, &[count, depth]).unwrap();
         let mut numkong = Tensor::<f32>::zeros(&[count, count]).unwrap();
-        tensor.jaccards_symmetric_into(&mut numkong).unwrap();
+        nk::SymmetricJaccardsOps::jaccards_symmetric_into(&tensor, &mut numkong).unwrap();
         assert_upper_triangle("numkong", count, |index| numkong.as_slice()[index] as f64, &expected);
 
         let mut baseline = vec![0.0f32; count * count];
@@ -1354,7 +1345,7 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("similarities");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     propagate_thread_count(settings.threads);

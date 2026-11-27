@@ -57,6 +57,11 @@ try:
 except ImportError:
     torch = None
 
+try:
+    import cupy
+except ImportError:
+    cupy = None
+
 HEAD_COUNT = 8
 
 
@@ -208,16 +213,12 @@ def gpu_operands(rows: int, width: int, dtype_str: str, rng: np.random.Generator
 def torch_operand(device: GpuDevice, host: np.ndarray, dtype_str: str):
     """The bits of `host` in a PyTorch tensor on a CUDA or ROCm `device`, which PyTorch names `cuda:N` for
     both vendors."""
-    import torch
-
     bits = torch.from_numpy(host.view(f"u{host.itemsize}"))
     return bits.to(f"cuda:{device.ordinal}").view(getattr(torch, GPU_DTYPES[dtype_str]))
 
 
 def pinned_offsets(count: int) -> np.ndarray:
     """The offsets `[0, count]` of one segment, in pinned memory the host and a GPU both read."""
-    import torch
-
     return torch.tensor([0, count], dtype=torch.int32).pin_memory().numpy().view(np.uint32)
 
 
@@ -240,8 +241,6 @@ def gpu_result(library: str, dtype_str: str, output_dtype: str, shape: tuple, du
 
 def numkong_gpu_round(device: GpuDevice, queries, keys, values, head_dim: int, dtype_str: str):
     """NumKong's attention of PyTorch operands on a CUDA or ROCm `device`, returning its synchronized output."""
-    import torch
-
     nk_dtype = numkong_dtype_name(dtype_str)
     pack_bytes = nk.AttentionPackedMatrix.pack_size(
         HEAD_COUNT, head_dim, keys.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
@@ -276,8 +275,6 @@ def benchmark_gpu(
 ) -> list[BenchmarkResult]:
     """NumKong's attention on `device` and its vendor's fused rivals, each first round compared with
     NumKong's CPU attention on the leading queries, printing and marking any mismatch."""
-    import torch
-
     shape = (kv_length, head_dim, query_count)
     size = f"{kv_length}x{head_dim}x{query_count}"
     rng = np.random.default_rng(settings.seed)
@@ -353,9 +350,7 @@ def benchmark_cupy_gpu(
     name = f"attention/cupy/f32/{kv_length}x{head_dim}x{query_count}{device.label}"
     if not settings.selects(name):
         return []
-    try:
-        import cupy
-    except ImportError:
+    if cupy is None:
         return []
     rng = np.random.default_rng(settings.seed)
     queries_host = (rng.standard_normal((HEAD_COUNT, query_count, head_dim)) * 0.3).astype(np.float32)

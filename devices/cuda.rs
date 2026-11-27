@@ -6,8 +6,10 @@ use criterion::measurement::WallTime;
 use criterion::BenchmarkGroup;
 use cudarc::cublas::sys::cublasOperation_t;
 use cudarc::cublas::{result as cublas, sys as cublas_sys};
+use cudarc::cublaslt::sys::cublasLtMatmulDescAttributes_t as matmul_attributes;
+use cudarc::cublaslt::sys::cublasLtMatrixLayoutAttribute_t as layout_attributes;
 use cudarc::cublaslt::{result as cublaslt, sys};
-use numkong::{bf16, e2m1x2, e4m3, f16, StorageElement, Tensor, UnifiedAllocator};
+use numkong as nk;
 
 use crate::{gpu_check, GpuDevice, GpuScalar, GPU_TOLERANCE};
 
@@ -43,10 +45,10 @@ pub fn cublaslt_types<Scalar: GpuScalar>() -> Option<CublasLtTypes> {
             scale: sys::cudaDataType::CUDA_R_64F,
         }),
         <f32 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_32F),
-        <f16 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_16F),
-        <bf16 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_16BF),
-        <e4m3 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_8F_E4M3),
-        <e2m1x2 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_4F_E2M1),
+        <nk::f16 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_16F),
+        <nk::bf16 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_16BF),
+        <nk::e4m3 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_8F_E4M3),
+        <nk::e2m1x2 as GpuScalar>::DTYPE => into_f32(sys::cudaDataType::CUDA_R_4F_E2M1),
         <i8 as GpuScalar>::DTYPE => Some(CublasLtTypes {
             input: sys::cudaDataType::CUDA_R_8I,
             output: sys::cudaDataType::CUDA_R_32I,
@@ -65,8 +67,8 @@ pub struct CublasLtGemm<'device> {
     description: sys::cublasLtMatmulDesc_t,
     layouts: [sys::cublasLtMatrixLayout_t; 3],
     algorithm: sys::cublasLtMatmulAlgo_t,
-    workspace: Tensor<u8, UnifiedAllocator<'device>>,
-    scales: Vec<Tensor<u8, UnifiedAllocator<'device>>>,
+    workspace: nk::Tensor<u8, nk::UnifiedAllocator<'device>>,
+    scales: Vec<nk::Tensor<u8, nk::UnifiedAllocator<'device>>>,
     alpha: [u8; 8],
     beta: [u8; 8],
     stream: *mut c_void,
@@ -109,8 +111,6 @@ impl<'device> CublasLtGemm<'device> {
         types: CublasLtTypes,
         layout: CublasLtLayout,
     ) -> Result<Self, cublaslt::CublasError> {
-        use sys::cublasLtMatmulDescAttributes_t::*;
-
         let CublasLtLayout {
             rows, columns, depth, ..
         } = layout;
@@ -119,7 +119,7 @@ impl<'device> CublasLtGemm<'device> {
             description: std::ptr::null_mut(),
             layouts: [std::ptr::null_mut(); 3],
             algorithm: unsafe { std::mem::zeroed() },
-            workspace: Tensor::zeros_in(&[WORKSPACE_BYTES], device.allocator()).expect("Failed to allocate"),
+            workspace: nk::Tensor::zeros_in(&[WORKSPACE_BYTES], device.allocator()).expect("Failed to allocate"),
             scales: Vec::new(),
             alpha: [0; 8],
             beta: [0; 8],
@@ -137,12 +137,12 @@ impl<'device> CublasLtGemm<'device> {
         };
         let operations = [first_operation, cublasOperation_t::CUBLAS_OP_N];
         set(
-            CUBLASLT_MATMUL_DESC_TRANSA,
+            matmul_attributes::CUBLASLT_MATMUL_DESC_TRANSA,
             (&operations[0] as *const cublasOperation_t).cast(),
             4,
         )?;
         set(
-            CUBLASLT_MATMUL_DESC_TRANSB,
+            matmul_attributes::CUBLASLT_MATMUL_DESC_TRANSB,
             (&operations[1] as *const cublasOperation_t).cast(),
             4,
         )?;
@@ -152,18 +152,18 @@ impl<'device> CublasLtGemm<'device> {
             let operands = [
                 (
                     columns,
-                    CUBLASLT_MATMUL_DESC_A_SCALE_MODE,
-                    CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
+                    matmul_attributes::CUBLASLT_MATMUL_DESC_A_SCALE_MODE,
+                    matmul_attributes::CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
                 ),
                 (
                     rows,
-                    CUBLASLT_MATMUL_DESC_B_SCALE_MODE,
-                    CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
+                    matmul_attributes::CUBLASLT_MATMUL_DESC_B_SCALE_MODE,
+                    matmul_attributes::CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
                 ),
             ];
             for (outer, mode_attribute, pointer_attribute) in operands {
                 let bytes = outer.next_multiple_of(128) * (depth / 16).next_multiple_of(4);
-                let ones = Tensor::full_in(&[bytes], 0x38u8, device.allocator()).expect("Failed to allocate");
+                let ones = nk::Tensor::full_in(&[bytes], 0x38u8, device.allocator()).expect("Failed to allocate");
                 let pointer = ones.as_ptr();
                 set(mode_attribute, (&mode as *const u32).cast(), 4)?;
                 set(
@@ -185,8 +185,6 @@ impl<'device> CublasLtGemm<'device> {
         gemm.layouts[1] = cublaslt::create_matrix_layout(types.input, depth, rows, a_stride)?;
         gemm.layouts[2] = cublaslt::create_matrix_layout(types.output, columns, rows, c_stride)?;
         if layout.batches > 1 {
-            use sys::cublasLtMatrixLayoutAttribute_t::*;
-
             let count = layout.batches as i32;
             let [a_batch, b_batch, c_batch] = layout.batch_strides.map(|stride| stride as i64);
             for (matrix, batch_stride) in gemm.layouts.into_iter().zip([b_batch, a_batch, c_batch]) {
@@ -194,12 +192,12 @@ impl<'device> CublasLtGemm<'device> {
                     let count_pointer = (&count as *const i32).cast();
                     cublaslt::set_matrix_layout_attribute(
                         matrix,
-                        CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                        layout_attributes::CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
                         count_pointer,
                         4,
                     )?;
                     let offset_pointer = (&batch_stride as *const i64).cast();
-                    let offset = CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET;
+                    let offset = layout_attributes::CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET;
                     cublaslt::set_matrix_layout_attribute(matrix, offset, offset_pointer, 8)?;
                 }
             }
@@ -234,11 +232,11 @@ impl<'device> CublasLtGemm<'device> {
     }
 
     /// Queues `c = a × bᵀ`, or `a × b`, as planned, on the stream it was planned for.
-    pub fn launch<Input: StorageElement, Output: StorageElement>(
+    pub fn launch<Input: nk::StorageElement, Output: nk::StorageElement>(
         &self,
-        a: &Tensor<Input, UnifiedAllocator>,
-        b: &Tensor<Input, UnifiedAllocator>,
-        c: &mut Tensor<Output, UnifiedAllocator>,
+        a: &nk::Tensor<Input, nk::UnifiedAllocator>,
+        b: &nk::Tensor<Input, nk::UnifiedAllocator>,
+        c: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
     ) {
         let [first, second, output] = self.layouts;
         let (alpha, beta) = (self.alpha.as_ptr().cast(), self.beta.as_ptr().cast());
@@ -294,14 +292,12 @@ unsafe fn cublas_ssyrk(
     count: usize,
     depth: usize,
 ) -> cublas_sys::cublasStatus_t {
-    use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
-
     let (count, depth) = (count as i64, depth as i64);
     unsafe {
         cublas_sys::cublasSsyrk_v2_64(
             handle,
-            CUBLAS_FILL_MODE_LOWER,
-            CUBLAS_OP_T,
+            cublas_sys::cublasFillMode_t::CUBLAS_FILL_MODE_LOWER,
+            cublasOperation_t::CUBLAS_OP_T,
             count,
             depth,
             &1.0,
@@ -321,14 +317,12 @@ unsafe fn cublas_dsyrk(
     count: usize,
     depth: usize,
 ) -> cublas_sys::cublasStatus_t {
-    use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
-
     let (count, depth) = (count as i64, depth as i64);
     unsafe {
         cublas_sys::cublasDsyrk_v2_64(
             handle,
-            CUBLAS_FILL_MODE_LOWER,
-            CUBLAS_OP_T,
+            cublas_sys::cublasFillMode_t::CUBLAS_FILL_MODE_LOWER,
+            cublasOperation_t::CUBLAS_OP_T,
             count,
             depth,
             &1.0,
@@ -347,8 +341,8 @@ pub fn bench_cublaslt<T: GpuScalar>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &nk::Tensor<T, nk::UnifiedAllocator>,
+    b: &nk::Tensor<T, nk::UnifiedAllocator>,
     expected: &[T::Accumulator],
     upper_only: bool,
 ) {
@@ -361,8 +355,8 @@ pub fn bench_cublaslt<T: GpuScalar>(
         Err(error) => return println!("{name}/cublaslt is unavailable: {error}"),
     };
     let mut product =
-        Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
-    let launch = |product: &mut Tensor<T::Product, UnifiedAllocator>| {
+        nk::Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
+    let launch = |product: &mut nk::Tensor<T::Product, nk::UnifiedAllocator>| {
         gemm.launch(a, b, product);
         device.synchronize();
     };
@@ -388,7 +382,7 @@ pub fn bench_cublas_syrk<T: GpuScalar>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
-    vectors: &Tensor<T, UnifiedAllocator>,
+    vectors: &nk::Tensor<T, nk::UnifiedAllocator>,
     expected: &[T::Accumulator],
 ) {
     let syrk: CublasSyrk = match T::DTYPE {
@@ -399,8 +393,9 @@ pub fn bench_cublas_syrk<T: GpuScalar>(
     let (count, depth) = (vectors.shape()[0], vectors.shape()[1]);
     let handle = cublas::create_handle().expect("Failed to create a cuBLAS handle");
     unsafe { cublas::set_stream(handle, device.stream.as_raw().cast()) }.expect("Failed to set the cuBLAS stream");
-    let mut gram = Tensor::<T::Product, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
-    let launch = |gram: &mut Tensor<T::Product, UnifiedAllocator>| {
+    let mut gram =
+        nk::Tensor::<T::Product, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
+    let launch = |gram: &mut nk::Tensor<T::Product, nk::UnifiedAllocator>| {
         let status = unsafe { syrk(handle, vectors.as_ptr().cast(), gram.as_mut_ptr().cast(), count, depth) };
         assert_eq!(
             status,

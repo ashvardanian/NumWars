@@ -21,8 +21,8 @@ use std::hint::black_box;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray::Array2;
-use numkong::prelude::*;
-use numkong::{bf16, f16, Capabilities, MaxSim, MaxSimPackedMatrix, NumberLike};
+use nk::prelude::*;
+use numkong as nk;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -42,7 +42,7 @@ trait RunNumKong: Sized {
     }
 }
 
-fn run_numkong<T: MaxSim + Clone>(
+fn run_numkong<T: nk::MaxSim + Clone>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     query_vectors: &[T],
     document_vectors: &[T],
@@ -53,14 +53,14 @@ fn run_numkong<T: MaxSim + Clone>(
     let query_tensor = Tensor::<T>::from_slice(query_vectors, &[qc, dim]).expect("Failed to create query tensor");
     let document_tensor =
         Tensor::<T>::from_slice(document_vectors, &[dc, dim]).expect("Failed to create document tensor");
-    let packed_queries = MaxSimPackedMatrix::<T>::new(&query_tensor.view()).expect("Failed to pack queries");
-    let packed_documents = MaxSimPackedMatrix::<T>::new(&document_tensor.view()).expect("Failed to pack documents");
+    let packed_queries = nk::MaxSimPackedMatrix::<T>::new(&query_tensor.view()).expect("Failed to pack queries");
+    let packed_documents = nk::MaxSimPackedMatrix::<T>::new(&document_tensor.view()).expect("Failed to pack documents");
     group.bench_function("numkong", |bench| {
         bench.iter(|| black_box(packed_queries.score(&packed_documents).expect("scoring failed")))
     });
 }
 
-impl<T: MaxSim + Clone> RunNumKong for T {
+impl<T: nk::MaxSim + Clone> RunNumKong for T {
     fn run(
         group: &mut BenchmarkGroup<'_, WallTime>,
         query_vectors: &[Self],
@@ -113,8 +113,8 @@ impl RunNdarray for f32 {
     }
 }
 
-impl RunNdarray for f16 {}
-impl RunNdarray for bf16 {}
+impl RunNdarray for nk::f16 {}
+impl RunNdarray for nk::bf16 {}
 
 // endregion
 
@@ -122,7 +122,7 @@ impl RunNdarray for bf16 {}
 
 fn bench_maxsim_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str)
 where
-    T: NumberLike + RunNumKong + RunNdarray + 'static,
+    T: nk::NumberLike + RunNumKong + RunNdarray + 'static,
 {
     let name = format!("maxsim/{dtype}");
     if !settings.selects(&name) {
@@ -166,8 +166,8 @@ where
 /// Benchmark MaxSim scoring.
 pub fn bench_maxsim(c: &mut Criterion, settings: &Settings) {
     bench_maxsim_dtype::<f32>(c, settings, "f32");
-    bench_maxsim_dtype::<bf16>(c, settings, "bf16");
-    bench_maxsim_dtype::<f16>(c, settings, "f16");
+    bench_maxsim_dtype::<nk::bf16>(c, settings, "bf16");
+    bench_maxsim_dtype::<nk::f16>(c, settings, "f16");
 }
 
 // endregion
@@ -176,7 +176,7 @@ pub fn bench_maxsim(c: &mut Criterion, settings: &Settings) {
 
 fn main() {
     let settings = Settings::read("maxsim");
-    Capabilities::enabled_cpu()
+    nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);

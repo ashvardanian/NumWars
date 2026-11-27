@@ -25,16 +25,13 @@ extern crate openblas_src;
 use std::env;
 #[cfg(feature = "openblas-src")]
 use std::ffi::c_int;
+use std::hash::{BuildHasher, Hasher};
 use std::time::Duration;
 
 use criterion::Criterion;
 #[cfg(feature = "forkunion")]
-use forkunion::{ThreadPool, Topology};
-#[cfg(feature = "rand")]
-use numkong::NumberLike;
-use numkong::{bf16, e2m3, e3m2, e4m3, e5m2, f16};
-#[cfg(feature = "forkunion")]
-use numkong::{Dots, DotsPackedMatrix, TensorRef};
+use forkunion as fu;
+use numkong as nk;
 #[cfg(feature = "rand")]
 use rand::RngExt;
 
@@ -74,8 +71,6 @@ pub fn env_seed(name: &str, fallback: u32) -> u32 {
 /// Parses a 32-bit unsigned integer, or `random` as 32 bits from the OS entropy source.
 pub fn parse_seed(text: &str) -> Option<u32> {
     if text == "random" {
-        use std::hash::{BuildHasher, Hasher};
-
         return Some(std::hash::RandomState::new().build_hasher().finish() as u32);
     }
     let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -275,32 +270,32 @@ impl BaselineConvert<u32> for u8 {
         self as u32
     }
 }
-impl BaselineConvert<f32> for f16 {
+impl BaselineConvert<f32> for nk::f16 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
 }
-impl BaselineConvert<f32> for bf16 {
+impl BaselineConvert<f32> for nk::bf16 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
 }
-impl BaselineConvert<f32> for e4m3 {
+impl BaselineConvert<f32> for nk::e4m3 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
 }
-impl BaselineConvert<f32> for e5m2 {
+impl BaselineConvert<f32> for nk::e5m2 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
 }
-impl BaselineConvert<f32> for e2m3 {
+impl BaselineConvert<f32> for nk::e2m3 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
 }
-impl BaselineConvert<f32> for e3m2 {
+impl BaselineConvert<f32> for nk::e3m2 {
     fn to_acc(self) -> f32 {
         self.to_f32()
     }
@@ -313,7 +308,7 @@ impl BaselineConvert<f32> for e3m2 {
 /// `count` values drawn uniformly from `low..high` and rounded into `Scalar`, the way the Python
 /// suites draw theirs with `rng.uniform` and `rng.integers`.
 #[cfg(feature = "rand")]
-pub fn random_values<Scalar: NumberLike>(rng: &mut impl RngExt, count: usize, low: f32, high: f32) -> Vec<Scalar> {
+pub fn random_values<Scalar: nk::NumberLike>(rng: &mut impl RngExt, count: usize, low: f32, high: f32) -> Vec<Scalar> {
     (0..count)
         .map(|_| Scalar::from_f32(rng.random_range(low..high)))
         .collect()
@@ -328,19 +323,19 @@ pub fn random_values<Scalar: NumberLike>(rng: &mut impl RngExt, count: usize, lo
 
 /// Process-wide CPU topology, probed once; ForkUnion pools spawn onto this shared handle.
 #[cfg(feature = "forkunion")]
-pub fn topology() -> &'static Topology {
-    static TOPOLOGY: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
-    TOPOLOGY.get_or_init(|| Topology::new().expect("Failed to probe CPU topology"))
+pub fn topology() -> &'static fu::Topology {
+    static TOPOLOGY: std::sync::OnceLock<fu::Topology> = std::sync::OnceLock::new();
+    TOPOLOGY.get_or_init(|| fu::Topology::new().expect("Failed to probe CPU topology"))
 }
 
 /// Spawn a pool of `threads`, or `None` when the run is single-threaded.
 /// No warm-up pass is needed: NumKong's parallel kernels call `configure_thread_cpu` on every worker.
 #[cfg(feature = "forkunion")]
-pub fn try_spawn_pool(threads: usize) -> Option<ThreadPool> {
+pub fn try_spawn_pool(threads: usize) -> Option<fu::ThreadPool> {
     if threads <= 1 {
         return None;
     }
-    let pool = ThreadPool::spawn(topology(), threads).expect("Failed to spawn thread pool");
+    let pool = fu::ThreadPool::spawn(topology(), threads).expect("Failed to spawn thread pool");
     Some(pool)
 }
 
@@ -348,15 +343,15 @@ pub fn try_spawn_pool(threads: usize) -> Option<ThreadPool> {
 #[cfg(feature = "forkunion")]
 pub fn pack_dots_matrix<Scalar, Matrix, const MAX_RANK: usize>(
     b: &Matrix,
-    pool: Option<&mut ThreadPool>,
-) -> DotsPackedMatrix<Scalar>
+    pool: Option<&mut fu::ThreadPool>,
+) -> nk::DotsPackedMatrix<Scalar>
 where
-    Scalar: Dots + Clone + Send + Sync,
-    Matrix: TensorRef<Scalar, MAX_RANK>,
+    Scalar: nk::Dots + Clone + Send + Sync,
+    Matrix: nk::TensorRef<Scalar, MAX_RANK>,
 {
     match pool {
-        Some(pool) => DotsPackedMatrix::new_parallel(b, pool).expect("Failed to pack B"),
-        None => DotsPackedMatrix::new(b).expect("Failed to pack B"),
+        Some(pool) => nk::DotsPackedMatrix::new_parallel(b, pool).expect("Failed to pack B"),
+        None => nk::DotsPackedMatrix::new(b).expect("Failed to pack B"),
     }
 }
 
@@ -423,8 +418,7 @@ pub use gpu::*;
 mod gpu {
     use std::ffi::{c_int, c_void};
 
-    use numkong::{bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, Capabilities, Dots, StorageElement};
-    use numkong::{Stream, Tensor, UnifiedAllocator};
+    use numkong as nk;
     use rand::{rngs::StdRng, RngExt, SeedableRng};
 
     use super::{Settings, Vendor};
@@ -535,10 +529,10 @@ mod gpu {
 
     /// A scalar NumKong's GPU kernels take: its C `nk_dtype_t`, which each vendor file maps to its
     /// rival's types, what a rival GEMM multiplies it into, and a random operand.
-    pub trait GpuScalar: Dots<Accumulator: Default + Into<f64>> {
+    pub trait GpuScalar: nk::Dots<Accumulator: Default + Into<f64>> {
         const DTYPE: u32;
         /// What a rival GEMM multiplies `Self` into, which is NumKong's accumulator but for F32.
-        type Product: StorageElement + Default + Into<f64>;
+        type Product: nk::StorageElement + Default + Into<f64>;
         /// Uniform over `[-1, 1)` for floats, ±100 for `i8`, up to 200 for `u8`, any nibbles when packed.
         fn random(rng: &mut StdRng) -> Self;
     }
@@ -557,53 +551,53 @@ mod gpu {
             rng.random_range(-1.0..1.0)
         }
     }
-    impl GpuScalar for f16 {
+    impl GpuScalar for nk::f16 {
         const DTYPE: u32 = 1 << 12;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            f16::from_f32(rng.random_range(-1.0..1.0))
+            nk::f16::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for bf16 {
+    impl GpuScalar for nk::bf16 {
         const DTYPE: u32 = 1 << 13;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            bf16::from_f32(rng.random_range(-1.0..1.0))
+            nk::bf16::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for e4m3 {
+    impl GpuScalar for nk::e4m3 {
         const DTYPE: u32 = 1 << 14;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            e4m3::from_f32(rng.random_range(-1.0..1.0))
+            nk::e4m3::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for e5m2 {
+    impl GpuScalar for nk::e5m2 {
         const DTYPE: u32 = 1 << 15;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            e5m2::from_f32(rng.random_range(-1.0..1.0))
+            nk::e5m2::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for e2m3 {
+    impl GpuScalar for nk::e2m3 {
         const DTYPE: u32 = 1 << 18;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            e2m3::from_f32(rng.random_range(-1.0..1.0))
+            nk::e2m3::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for e3m2 {
+    impl GpuScalar for nk::e3m2 {
         const DTYPE: u32 = 1 << 19;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            e3m2::from_f32(rng.random_range(-1.0..1.0))
+            nk::e3m2::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    impl GpuScalar for e2m1x2 {
+    impl GpuScalar for nk::e2m1x2 {
         const DTYPE: u32 = 1 << 24;
         type Product = f32;
         fn random(rng: &mut StdRng) -> Self {
-            e2m1x2(rng.random())
+            nk::e2m1x2(rng.random())
         }
     }
     impl GpuScalar for i8 {
@@ -620,18 +614,18 @@ mod gpu {
             rng.random_range(0..=200)
         }
     }
-    impl GpuScalar for i4x2 {
+    impl GpuScalar for nk::i4x2 {
         const DTYPE: u32 = 1 << 16;
         type Product = i32;
         fn random(rng: &mut StdRng) -> Self {
-            i4x2(rng.random())
+            nk::i4x2(rng.random())
         }
     }
-    impl GpuScalar for u4x2 {
+    impl GpuScalar for nk::u4x2 {
         const DTYPE: u32 = 1 << 17;
         type Product = u32;
         fn random(rng: &mut StdRng) -> Self {
-            u4x2(rng.random())
+            nk::u4x2(rng.random())
         }
     }
 
@@ -640,13 +634,13 @@ mod gpu {
     pub struct GpuDevice {
         pub vendor: Vendor,
         pub ordinal: usize,
-        pub capabilities: Capabilities,
-        pub stream: Stream,
+        pub capabilities: nk::Capabilities,
+        pub stream: nk::Stream,
     }
 
     /// B packed on one GPU for its packed kernels, with the columns it holds.
     pub struct GpuPacked<'device> {
-        bytes: Tensor<u8, UnifiedAllocator<'device>>,
+        bytes: nk::Tensor<u8, nk::UnifiedAllocator<'device>>,
         columns: usize,
     }
 
@@ -657,14 +651,18 @@ mod gpu {
         }
 
         /// Memory the host and this device both address, where every operand of a GPU row lives.
-        pub fn allocator(&self) -> UnifiedAllocator<'_> {
-            UnifiedAllocator::new(&self.stream)
+        pub fn allocator(&self) -> nk::UnifiedAllocator<'_> {
+            nk::UnifiedAllocator::new(&self.stream)
         }
 
         /// A unified `shape` tensor of random operands drawn from `seed`.
-        pub fn random<Scalar: GpuScalar>(&self, shape: &[usize], seed: u64) -> Tensor<Scalar, UnifiedAllocator<'_>> {
+        pub fn random<Scalar: GpuScalar>(
+            &self,
+            shape: &[usize],
+            seed: u64,
+        ) -> nk::Tensor<Scalar, nk::UnifiedAllocator<'_>> {
             let mut rng = StdRng::seed_from_u64(seed);
-            let mut tensor = Tensor::zeros_in(shape, self.allocator()).expect("Failed to allocate unified memory");
+            let mut tensor = nk::Tensor::zeros_in(shape, self.allocator()).expect("Failed to allocate unified memory");
             tensor
                 .as_mut_slice()
                 .iter_mut()
@@ -698,7 +696,10 @@ mod gpu {
 
         /// Queues packing `matrix`, `[columns, depth]`, for this device's packed kernels, or answers
         /// `None` when it has no packer for `Scalar`.
-        pub fn pack<Scalar: GpuScalar>(&self, matrix: &Tensor<Scalar, UnifiedAllocator>) -> Option<GpuPacked<'_>> {
+        pub fn pack<Scalar: GpuScalar>(
+            &self,
+            matrix: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
+        ) -> Option<GpuPacked<'_>> {
             let &[columns, depth] = matrix.shape() else {
                 panic!("Packing needs a matrix");
             };
@@ -707,7 +708,7 @@ mod gpu {
             let mut bytes = 0;
             self.check("dots_pack_size", unsafe { size(columns, depth, &mut bytes) });
             let mut packed =
-                Tensor::<u8, _>::zeros_in(&[bytes], self.allocator()).expect("Failed to allocate unified memory");
+                nk::Tensor::<u8, _>::zeros_in(&[bytes], self.allocator()).expect("Failed to allocate unified memory");
             let stride = matrix.stride_bytes(0) as usize;
             let (source, target) = (matrix.as_ptr().cast(), packed.as_mut_ptr().cast());
             self.check("dots_pack", unsafe {
@@ -718,12 +719,12 @@ mod gpu {
 
         /// Queues `output = metric(rows, packed)`, `[rows, columns]` of the kernel's output type, or
         /// answers `None` when this device has no such kernel for `Scalar`.
-        pub fn packed<Scalar: GpuScalar, Output: StorageElement>(
+        pub fn packed<Scalar: GpuScalar, Output: nk::StorageElement>(
             &self,
             metric: GpuMetric,
-            rows: &Tensor<Scalar, UnifiedAllocator>,
+            rows: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
             packed: &GpuPacked,
-            output: &mut Tensor<Output, UnifiedAllocator>,
+            output: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
         ) -> Option<()> {
             let kernel: PackedKernel = unsafe { self.kernel(metric.kinds().0, Scalar::DTYPE) }?;
             let &[count, depth] = rows.shape() else {
@@ -752,11 +753,11 @@ mod gpu {
 
         /// Queues the upper triangle of `output = metric(vectors, vectors)`, or answers `None` when
         /// this device has no such kernel for `Scalar`.
-        pub fn symmetric<Scalar: GpuScalar, Output: StorageElement>(
+        pub fn symmetric<Scalar: GpuScalar, Output: nk::StorageElement>(
             &self,
             metric: GpuMetric,
-            vectors: &Tensor<Scalar, UnifiedAllocator>,
-            output: &mut Tensor<Output, UnifiedAllocator>,
+            vectors: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
+            output: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
         ) -> Option<()> {
             let kernel: SymmetricKernel = unsafe { self.kernel(metric.kinds().1, Scalar::DTYPE) }?;
             let &[count, depth] = vectors.shape() else {
@@ -787,8 +788,8 @@ mod gpu {
         /// attention kernel, or answers `None` when it has none for `Scalar`.
         pub fn attention_pack<Scalar: GpuScalar>(
             &self,
-            keys: &Tensor<Scalar, UnifiedAllocator>,
-            values: &Tensor<Scalar, UnifiedAllocator>,
+            keys: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
+            values: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
             depth: usize,
         ) -> Option<GpuKeyValues<'_>> {
             let &[tokens, width] = keys.shape() else {
@@ -801,8 +802,8 @@ mod gpu {
             self.check("attention_pack_size", unsafe {
                 size(heads, depth, tokens, 1, &mut bytes)
             });
-            let mut packed = Tensor::<u8, _>::zeros_in(&[bytes], self.allocator()).expect("Failed to allocate");
-            let offsets = Tensor::<u32, _>::from_slice_in(&[0, tokens as u32], &[2], self.allocator())
+            let mut packed = nk::Tensor::<u8, _>::zeros_in(&[bytes], self.allocator()).expect("Failed to allocate");
+            let offsets = nk::Tensor::<u32, _>::from_slice_in(&[0, tokens as u32], &[2], self.allocator())
                 .expect("Failed to allocate");
             let strides = (keys.stride_bytes(0) as usize, values.stride_bytes(0) as usize);
             let (keys, values, target) = (keys.as_ptr().cast(), values.as_ptr().cast(), packed.as_mut_ptr().cast());
@@ -838,10 +839,10 @@ mod gpu {
         /// device has no attention kernel for `Scalar`.
         pub fn attention<Scalar: GpuScalar>(
             &self,
-            queries: &Tensor<Scalar, UnifiedAllocator>,
+            queries: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
             key_values: &GpuKeyValues,
-            query_offsets: &Tensor<u32, UnifiedAllocator>,
-            output: &mut Tensor<f32, UnifiedAllocator>,
+            query_offsets: &nk::Tensor<u32, nk::UnifiedAllocator>,
+            output: &mut nk::Tensor<f32, nk::UnifiedAllocator>,
         ) -> Option<()> {
             let kernel: AttentionPackedKernel = unsafe { self.kernel(b'F', Scalar::DTYPE) }?;
             let (tokens, heads, depth) = (queries.shape()[0], key_values.heads, key_values.depth);
@@ -878,7 +879,7 @@ mod gpu {
 
     /// Keys and values packed on one GPU for its attention kernel, with their heads and depth.
     pub struct GpuKeyValues<'device> {
-        bytes: Tensor<u8, UnifiedAllocator<'device>>,
+        bytes: nk::Tensor<u8, nk::UnifiedAllocator<'device>>,
         heads: usize,
         depth: usize,
     }
@@ -900,7 +901,7 @@ mod gpu {
                     vendor,
                     ordinal,
                     capabilities,
-                    stream: Stream::new(capabilities, ordinal)?,
+                    stream: nk::Stream::new(capabilities, ordinal)?,
                 })
             });
             let selector = format!("{}:{ordinal}", vendor.prefix());

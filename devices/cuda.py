@@ -1,12 +1,23 @@
 """CUDA rivals of the GPU suites: PyTorch on NVIDIA devices and CuPy, over the PyTorch operands NumKong
 reads through DLPack."""
 
+from numwars import GpuDevice
+
+try:
+    import torch
+    import torch.nn.attention as sdpa
+except ImportError:
+    torch = sdpa = None
+
+try:
+    import cupy
+except ImportError:
+    cupy = None
+
 
 def dots_rivals(dtype_str: str, a, b) -> dict:
     """The PyTorch and CuPy rounds of `C = A × Bᵀ` for `dtype_str`, by library, each with the output it
     writes and synchronizes. cuBLASLt multiplies E5M2 only against E4M3, and neither library packs nibbles."""
-    import torch
-
     rounds = {}
 
     def output(dtype):
@@ -30,10 +41,6 @@ def dots_rivals(dtype_str: str, a, b) -> dict:
     elif dtype_str == "i8":
         product = output(torch.int32)
         rounds["pytorch"] = (lambda: (torch._int_mm(a, b.T, out=product), torch.cuda.synchronize(a.device)), product)
-    try:
-        import cupy
-    except ImportError:
-        cupy = None
     if cupy is not None and dtype_str in ("f64", "f32", "f16"):
         device = cupy.cuda.Device(a.device.index)
         cupy_product = output(a.dtype)
@@ -63,13 +70,7 @@ def similarities_rivals(metric: str, dtype_str: str, a, b) -> dict:
     """The CuPy and PyTorch rounds of `metric` between the rows of `a` and `b`, by library, each returning
     its synchronized output: CuPy's norms of the rows of `a`, cuBLAS product and fused epilogue, and
     `torch.cdist` for Euclidean."""
-    import torch
-
     rounds = {}
-    try:
-        import cupy
-    except ImportError:
-        cupy = None
     if cupy is not None and dtype_str in ("f64", "f32", "f16", "bf16"):
         device = cupy.cuda.Device(a.device.index)
         with device:
@@ -106,13 +107,10 @@ def similarities_rivals(metric: str, dtype_str: str, a, b) -> dict:
 SDPA_BACKENDS = {"cudnn": "CUDNN_ATTENTION", "flash": "FLASH_ATTENTION", "efficient": "EFFICIENT_ATTENTION"}
 
 
-def attention_rivals(device, dtype_str: str, queries, keys, values, head_dim: int) -> dict:
+def attention_rivals(device: GpuDevice, dtype_str: str, queries, keys, values, head_dim: int) -> dict:
     """PyTorch's fused `scaled_dot_product_attention` over heads-first copies of the `[rows, heads × depth]`
     operands under each backend, by library slug and row label like `<cudnn,cuda:0>`, each with the context
     that selects its backend and a round returning its synchronized `[1, heads, queries, depth]` output."""
-    import torch
-    import torch.nn.attention as sdpa
-
     if dtype_str not in ("bf16", "f16"):
         return {}
     heads_first = [

@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use criterion::measurement::WallTime;
 use criterion::BenchmarkGroup;
 use libloading::Library;
-use numkong::{bf16, e4m3, f16, StorageElement, Tensor, UnifiedAllocator};
+use numkong as nk;
 
 use crate::{gpu_check, GpuDevice, GpuScalar, GPU_TOLERANCE};
 
@@ -164,9 +164,9 @@ fn hipblaslt_types<Scalar: GpuScalar>() -> Option<HipblasLtTypes> {
             scale: HIP_R_64F,
         }),
         <f32 as GpuScalar>::DTYPE => into_f32(HIP_R_32F),
-        <f16 as GpuScalar>::DTYPE => into_f32(HIP_R_16F),
-        <bf16 as GpuScalar>::DTYPE => into_f32(HIP_R_16BF),
-        <e4m3 as GpuScalar>::DTYPE => into_f32(HIP_R_8F_E4M3),
+        <nk::f16 as GpuScalar>::DTYPE => into_f32(HIP_R_16F),
+        <nk::bf16 as GpuScalar>::DTYPE => into_f32(HIP_R_16BF),
+        <nk::e4m3 as GpuScalar>::DTYPE => into_f32(HIP_R_8F_E4M3),
         <i8 as GpuScalar>::DTYPE => Some(HipblasLtTypes {
             input: HIP_R_8I,
             output: HIP_R_32I,
@@ -185,7 +185,7 @@ struct HipblasLtGemm<'device> {
     description: Handle,
     layouts: [Handle; 3],
     algorithm: Algorithm,
-    workspace: Tensor<u8, UnifiedAllocator<'device>>,
+    workspace: nk::Tensor<u8, nk::UnifiedAllocator<'device>>,
     alpha: [u8; 8],
     beta: [u8; 8],
     stream: *mut c_void,
@@ -209,7 +209,7 @@ impl<'device> HipblasLtGemm<'device> {
             description: std::ptr::null_mut(),
             layouts: [std::ptr::null_mut(); 3],
             algorithm: [0; 3],
-            workspace: Tensor::zeros_in(&[WORKSPACE_BYTES], device.allocator()).expect("Failed to allocate"),
+            workspace: nk::Tensor::zeros_in(&[WORKSPACE_BYTES], device.allocator()).expect("Failed to allocate"),
             alpha: [0; 8],
             beta: [0; 8],
             stream: device.stream.as_raw(),
@@ -271,11 +271,11 @@ impl<'device> HipblasLtGemm<'device> {
     }
 
     /// Queues `c = a × bᵀ` as planned, on the stream it was planned for.
-    fn launch<Input: StorageElement, Output: StorageElement>(
+    fn launch<Input: nk::StorageElement, Output: nk::StorageElement>(
         &self,
-        a: &Tensor<Input, UnifiedAllocator>,
-        b: &Tensor<Input, UnifiedAllocator>,
-        c: &mut Tensor<Output, UnifiedAllocator>,
+        a: &nk::Tensor<Input, nk::UnifiedAllocator>,
+        b: &nk::Tensor<Input, nk::UnifiedAllocator>,
+        c: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
     ) {
         let [first, second, output] = self.layouts;
         let (alpha, beta) = (self.alpha.as_ptr().cast(), self.beta.as_ptr().cast());
@@ -325,8 +325,8 @@ pub fn bench_hipblaslt<T: GpuScalar>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     device: &GpuDevice,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
+    a: &nk::Tensor<T, nk::UnifiedAllocator>,
+    b: &nk::Tensor<T, nk::UnifiedAllocator>,
     expected: &[T::Accumulator],
     upper_only: bool,
 ) {
@@ -339,8 +339,8 @@ pub fn bench_hipblaslt<T: GpuScalar>(
         Err(error) => return println!("{name}/hipblaslt is unavailable: {error}"),
     };
     let mut product =
-        Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
-    let launch = |product: &mut Tensor<T::Product, UnifiedAllocator>| {
+        nk::Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
+    let launch = |product: &mut nk::Tensor<T::Product, nk::UnifiedAllocator>| {
         gemm.launch(a, b, product);
         device.synchronize();
     };
