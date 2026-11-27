@@ -1,4 +1,4 @@
-# Mesh Benchmarks
+# Shapes Benchmarks
 
 Many-to-many shape distance benchmarks between 3D point clouds, comparing NumKong against nalgebra, lapjv, SciPy, and POT.
 Every call scores 8 row clouds against 8 column clouds of 32 points each, with the correspondence-free distances that replaced mesh alignment: _Chamfer_, _Hausdorff_, _Wasserstein-Procrustes_ and _Gromov-Wasserstein_.
@@ -120,25 +120,25 @@ Also benchmarked: `ot.gromov.gromov_wasserstein2`.
 
 ```bash
 # Default 8×8 clouds of 32 points
-cargo bench --bench bench_mesh --features bench_mesh
+cargo bench --bench bench_shapes --features bench_shapes
 
 # Larger 128-point clouds
-NUMWARS_SHAPE_POINTS=128 cargo bench --bench bench_mesh --features bench_mesh
+NUMWARS_SHAPE_POINTS=128 cargo bench --bench bench_shapes --features bench_shapes
 
 # Focus on one distance
-NUMWARS_FILTER="mesh/chamfers" \
-cargo bench --bench bench_mesh --features bench_mesh
+NUMWARS_FILTER="shapes/chamfers" \
+cargo bench --bench bench_shapes --features bench_shapes
 ```
 
 ### Python
 
 ```bash
 # Default 8×8 clouds of 32 points
-python mesh/bench.py
+python shapes/bench.py
 
 # Larger 128-point clouds
-NUMWARS_SHAPE_POINTS=128 python mesh/bench.py
+NUMWARS_SHAPE_POINTS=128 python shapes/bench.py
 
 # Focus on one distance
-NUMWARS_FILTER="mesh/chamfers" python mesh/bench.py
+NUMWARS_FILTER="shapes/chamfers" python shapes/bench.py
 ```

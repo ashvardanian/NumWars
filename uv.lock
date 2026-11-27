@@ -945,13 +945,6 @@ maxsim = [
     { name = "numpy" },
     { name = "tabulate" },
 ]
-mesh = [
-    { name = "numkong" },
-    { name = "numpy" },
-    { name = "pot" },
-    { name = "scipy" },
-    { name = "tabulate" },
-]
 metal = [
     { name = "ml-dtypes" },
     { name = "mlx" },
@@ -976,6 +969,13 @@ rocm = [
     { name = "numpy" },
     { name = "tabulate" },
     { name = "torch" },
+]
+shapes = [
+    { name = "numkong" },
+    { name = "numpy" },
+    { name = "pot" },
+    { name = "scipy" },
+    { name = "tabulate" },
 ]
 similarities = [
     { name = "numkong" },
@@ -1010,10 +1010,10 @@ requires-dist = [
     { name = "numkong", marker = "extra == 'each'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'geospatial'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'maxsim'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'mesh'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'metal'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'reduce'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'rocm'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
+    { name = "numkong", marker = "extra == 'shapes'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'similarities'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numkong", marker = "extra == 'similarity'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
     { name = "numpy", marker = "extra == 'attention'", specifier = ">=2.5" },
@@ -1022,19 +1022,19 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'each'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'geospatial'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'maxsim'", specifier = ">=2.5" },
-    { name = "numpy", marker = "extra == 'mesh'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'metal'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'reduce'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'rocm'", specifier = ">=2.5" },
+    { name = "numpy", marker = "extra == 'shapes'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'similarities'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'similarity'", specifier = ">=2.5" },
-    { name = "numwars", extras = ["similarity", "each", "dots", "geospatial", "mesh", "reduce", "similarities", "maxsim", "attention", "ml"], marker = "extra == 'all'" },
-    { name = "pot", marker = "extra == 'mesh'", specifier = ">=0.9.7" },
+    { name = "numwars", extras = ["similarity", "each", "dots", "geospatial", "shapes", "reduce", "similarities", "maxsim", "attention", "ml"], marker = "extra == 'all'" },
+    { name = "pot", marker = "extra == 'shapes'", specifier = ">=0.9.7" },
     { name = "pyproj", marker = "extra == 'geospatial'", specifier = ">=3.8" },
     { name = "scikit-learn", marker = "extra == 'geospatial'", specifier = ">=1.9" },
     { name = "scikit-learn", marker = "extra == 'similarity'", specifier = ">=1.9" },
     { name = "scipy", marker = "extra == 'geospatial'", specifier = ">=1.18" },
-    { name = "scipy", marker = "extra == 'mesh'", specifier = ">=1.18" },
+    { name = "scipy", marker = "extra == 'shapes'", specifier = ">=1.18" },
     { name = "scipy", marker = "extra == 'similarities'", specifier = ">=1.18" },
     { name = "scipy", marker = "extra == 'similarity'", specifier = ">=1.18" },
     { name = "tabulate", marker = "extra == 'attention'", specifier = ">=0.10" },
@@ -1043,10 +1043,10 @@ requires-dist = [
     { name = "tabulate", marker = "extra == 'each'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'geospatial'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'maxsim'", specifier = ">=0.10" },
-    { name = "tabulate", marker = "extra == 'mesh'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'metal'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'reduce'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'rocm'", specifier = ">=0.10" },
+    { name = "tabulate", marker = "extra == 'shapes'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'similarities'", specifier = ">=0.10" },
     { name = "tabulate", marker = "extra == 'similarity'", specifier = ">=0.10" },
     { name = "tensorflow", marker = "extra == 'ml'", specifier = ">=2.21" },
@@ -1056,7 +1056,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.15" },
     { name = "torch", marker = "extra == 'rocm'", specifier = ">=2.15" },
 ]
-provides-extras = ["all", "attention", "cuda", "dots", "each", "geospatial", "maxsim", "mesh", "metal", "ml", "reduce", "rocm", "similarities", "similarity"]
+provides-extras = ["all", "attention", "cuda", "dots", "each", "geospatial", "maxsim", "shapes", "metal", "ml", "reduce", "rocm", "similarities", "similarity"]
 
 [[package]]
 name = "nvidia-cublas"

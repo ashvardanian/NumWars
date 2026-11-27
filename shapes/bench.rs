@@ -11,12 +11,12 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo bench --features bench_mesh --bench bench_mesh
-//! NUMWARS_FILTER="mesh/chamfers" NUMWARS_SHAPE_POINTS=128 cargo bench --features bench_mesh
+//! cargo bench --features bench_shapes --bench bench_shapes
+//! NUMWARS_FILTER="shapes/chamfers" NUMWARS_SHAPE_POINTS=128 cargo bench --features bench_shapes
 //! ```
 //!
-//! Benchmark naming: mesh/{kind}/{dtype}/{rows}x{columns}x{points}
-//! Examples: mesh/chamfers/f32/8x8x32, mesh/gromovwassersteins/f16/8x8x32
+//! Benchmark naming: shapes/{kind}/{dtype}/{rows}x{columns}x{points}
+//! Examples: shapes/chamfers/f32/8x8x32, shapes/gromovwassersteins/f16/8x8x32
 
 use std::hint::black_box;
 
@@ -264,7 +264,7 @@ fn bench_kind_dtype<T: Shapes + NumberLike + Copy + Sync>(
     dtype: &str,
 ) {
     let points = settings.shape_points;
-    let name = format!("mesh/{}/{dtype}/{CLOUD_COUNT}x{CLOUD_COUNT}x{points}", kind.slug());
+    let name = format!("shapes/{}/{dtype}/{CLOUD_COUNT}x{CLOUD_COUNT}x{points}", kind.slug());
     if !settings.selects(&name) {
         return;
     }
@@ -359,7 +359,7 @@ mod tests {
 // region: Main
 
 fn main() {
-    let settings = Settings::read("mesh");
+    let settings = Settings::read("shapes");
     Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");

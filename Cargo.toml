@@ -63,7 +63,7 @@ polars = {version = "0.55", optional = true, default-features = false, features 
 wide = {version = "1.1", optional = true}
 
 [features]
-all = ["bench_similarity", "bench_each", "bench_dots", "bench_geospatial", "bench_similarities", "bench_maxsim", "bench_reduce", "bench_mesh", "bench_attention"]
+all = ["bench_similarity", "bench_each", "bench_dots", "bench_geospatial", "bench_similarities", "bench_maxsim", "bench_reduce", "bench_shapes", "bench_attention"]
 bench_attention = ["rand", "half", "numkong/parallel", "forkunion", "dep:candle-core", "dep:candle-nn"]
 bench_dots = [
   "rand",
@@ -83,7 +83,7 @@ bench_dots = [
 bench_each = ["rand", "num-traits", "half", "ndarray", "nalgebra"]
 bench_geospatial = ["rand", "num-traits", "geo", "ndarray", "numkong/parallel", "forkunion"]
 bench_maxsim = ["rand", "num-traits", "half", "ndarray", "nalgebra"]
-bench_mesh = ["rand", "nalgebra", "lapjv", "numkong/parallel", "forkunion"]
+bench_shapes = ["rand", "nalgebra", "lapjv", "numkong/parallel", "forkunion"]
 bench_reduce = ["rand", "num-traits", "ndarray", "polars", "argminmax"]
 bench_similarities = [
   "rand",
@@ -164,9 +164,9 @@ required-features = ["bench_reduce"]
 
 [[bench]]
 harness = false
-name = "bench_mesh"
-path = "mesh/bench.rs"
-required-features = ["bench_mesh"]
+name = "bench_shapes"
+path = "shapes/bench.rs"
+required-features = ["bench_shapes"]
 
 [profile.release]
 codegen-units = 1

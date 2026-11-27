@@ -347,7 +347,7 @@ scipy.spatial.cKDTree chamfers f32 → f64       ▏                            
 scipy.optimize.linear_sum_assignment f32 → f64                                 0.0005 MP/s
 ```
 
-See [mesh/README.md](mesh/README.md) for details.
+See [shapes/README.md](shapes/README.md) for details.
 
 ## Replicating the Results
 
@@ -380,7 +380,7 @@ Tuning knobs (environment variables):
 | `NUMWARS_DIMS_HEIGHT`    | 1024    | Rows of `C = A × Bᵀ` in GEMM-shaped suites                |
 | `NUMWARS_DIMS_WIDTH`     | 128     | Columns of `C = A × Bᵀ` in GEMM-shaped suites             |
 | `NUMWARS_DIMS_DEPTH`     | 1536    | Shared dimension of `A` and `B` in GEMM-shaped suites     |
-| `NUMWARS_SHAPE_POINTS`   | 32      | Points per cloud in the `mesh` suite                      |
+| `NUMWARS_SHAPE_POINTS`   | 32      | Points per cloud in the `shapes` suite                      |
 | `NUMWARS_DEVICES`        | cuda:0  | CUDA devices in GPU suites, like `cuda:0,cuda:1`          |
 | `NUMWARS_SAMPLE_SIZE`    | 50      | Criterion samples per benchmark, Rust only                |
 | `NUMWARS_OUTPUT`         | table   | Human-readable `table` or machine-readable `json`, Python |
@@ -424,7 +424,7 @@ uv run --with "numkong @ git+https://github.com/ashvardanian/NumKong@d8df8d51b2f
 Or install all extras and run from the repo root:
 
 ```bash
-pip install -e ".[similarity,each,dots,geospatial,mesh,reduce,similarities,maxsim,attention]"
+pip install -e ".[similarity,each,dots,geospatial,shapes,reduce,similarities,maxsim,attention]"
 python dots/bench.py
 python similarities/bench.py
 ```
@@ -438,7 +438,7 @@ python similarities/bench.py
 - [reduce/README.md](reduce/README.md)
 - [maxsim/README.md](maxsim/README.md)
 - [geospatial/README.md](geospatial/README.md)
-- [mesh/README.md](mesh/README.md)
+- [shapes/README.md](shapes/README.md)
 - [attention/README.md](attention/README.md), with GPU rows
 
 ## Related Projects

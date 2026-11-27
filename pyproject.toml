@@ -19,7 +19,7 @@ requires-python = ">=3.12"
 version = "8.0.0-rc.1"
 
 [project.optional-dependencies]
-all = ["numwars[similarity,each,dots,geospatial,mesh,reduce,similarities,maxsim,attention,ml]"]
+all = ["numwars[similarity,each,dots,geospatial,shapes,reduce,similarities,maxsim,attention,ml]"]
 attention = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "torch>=2.15", "tabulate>=0.10"]
 cuda = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0", "torch>=2.15", "cupy-cuda13x>=14.2"]
 dots = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0"]
@@ -33,7 +33,7 @@ geospatial = [
   "tabulate>=0.10",
 ]
 maxsim = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0"]
-mesh = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "scipy>=1.18", "pot>=0.9.7", "tabulate>=0.10"]
+shapes = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "scipy>=1.18", "pot>=0.9.7", "tabulate>=0.10"]
 # NumKong refuses Metal off Apple, so its kernels come from the sync, not a `tool.uv` setting:
 # `uv sync --extra metal --config-settings-package numkong:cmake.define.NUMKONG_METAL_ARCH=all`.
 metal = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0", "torch>=2.15", "mlx>=0.32"]

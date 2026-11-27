@@ -11,11 +11,11 @@ principal axes, and every kind takes the best of the 8 sign flips of those axes:
 - gromovwassersteins: against POT's gromov_wasserstein2 over the same distance matrices
 
 Can be run with uv:
-    uv run --with numkong,numpy,scipy,pot,tabulate mesh/bench.py
+    uv run --with numkong,numpy,scipy,pot,tabulate shapes/bench.py
 
 Or with traditional pip:
-    pip install -e ".[mesh]"
-    python mesh/bench.py
+    pip install -e ".[shapes]"
+    python shapes/bench.py
 """
 
 import json
@@ -184,12 +184,12 @@ def build_candidates(dtype_str: str, points: int, threads: int, rng: np.random.G
 
 
 def benchmark_id(workload: str, library: str, input_dtype: str, points: int) -> str:
-    return f"mesh/{workload}/{library.lower()}/{input_dtype}/{CLOUD_COUNT}x{CLOUD_COUNT}x{points}"
+    return f"shapes/{workload}/{library.lower()}/{input_dtype}/{CLOUD_COUNT}x{CLOUD_COUNT}x{points}"
 
 
 def result_to_entry(result: BenchmarkResult) -> dict:
     return {
-        "suite": "mesh",
+        "suite": "shapes",
         "workload": result.workload,
         "benchmark_id": benchmark_id(result.workload, result.library, result.input_dtype, result.points),
         "library": result.library,
@@ -206,7 +206,7 @@ def result_to_entry(result: BenchmarkResult) -> dict:
 
 
 def main() -> None:
-    settings = read_settings("mesh")
+    settings = read_settings("shapes")
     if settings.output == "table":
         print_settings(settings)
     points = settings.shape_points
