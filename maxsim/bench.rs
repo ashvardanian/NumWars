@@ -98,9 +98,10 @@ impl RunNdarray for f32 {
             Array2::from_shape_vec((qc, dim), query_vectors.to_vec()).expect("Failed to build query matrix");
         let document_matrix =
             Array2::from_shape_vec((dc, dim), document_vectors.to_vec()).expect("Failed to build document matrix");
+        let mut scores_matrix = Array2::<f32>::zeros((qc, dc));
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let scores_matrix = query_matrix.dot(&document_matrix.t());
+                ndarray::linalg::general_mat_mul(1.0, &query_matrix, &document_matrix.t(), 0.0, &mut scores_matrix);
                 let total: f32 = scores_matrix
                     .rows()
                     .into_iter()

@@ -11,11 +11,11 @@ NumKong widens its outputs: bf16 and f16 → f32, f32 → f64.
 
 ### Rust
 
-| NumKong                                            |       Speed | Speedup | Alternative                 |     Speed |
-| :------------------------------------------------- | ----------: | ------: | :-------------------------- | --------: |
-| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  95.1 GSO/s |   0.64× | `ndarray::dot`, _f32 → f32_ | 150 GSO/s |
-| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 1,271 GSO/s |       – | –                           |         – |
-| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |   173 GSO/s |       – | –                           |         – |
+| NumKong                                            |       Speed | Speedup | Alternative                                     |     Speed |
+| :------------------------------------------------- | ----------: | ------: | :---------------------------------------------- | --------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  95.1 GSO/s |   0.68× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 140 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 1,271 GSO/s |       – | –                                               |         – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |   173 GSO/s |       – | –                                               |         – |
 
 > Measured November 27, 2026.
 
@@ -33,11 +33,11 @@ NumKong widens its outputs: bf16 and f16 → f32, f32 → f64.
 
 ### Rust
 
-| NumKong                                            |      Speed | Speedup | Alternative                 |      Speed |
-| :------------------------------------------------- | ---------: | ------: | :-------------------------- | ---------: |
-| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  | 71.9 GSO/s |   1.01× | `ndarray::dot`, _f32 → f32_ | 71.0 GSO/s |
-| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ |  107 GSO/s |       – | –                           |          – |
-| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 76.5 GSO/s |       – | –                           |          – |
+| NumKong                                            |      Speed | Speedup | Alternative                                     |      Speed |
+| :------------------------------------------------- | ---------: | ------: | :---------------------------------------------- | ---------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  | 71.9 GSO/s |   1.02× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 70.6 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ |  107 GSO/s |       – | –                                               |          – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 76.5 GSO/s |       – | –                                               |          – |
 
 > Measured November 27, 2026.
 
@@ -55,11 +55,11 @@ NumKong widens its outputs: bf16 and f16 → f32, f32 → f64.
 
 ### Rust
 
-| NumKong                                            |       Speed | Speedup | Alternative                 |     Speed |
-| :------------------------------------------------- | ----------: | ------: | :-------------------------- | --------: |
-| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  82.7 GSO/s |   0.76× | `ndarray::dot`, _f32 → f32_ | 109 GSO/s |
-| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 2,056 GSO/s |       – | –                           |         – |
-| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 2,062 GSO/s |       – | –                           |         – |
+| NumKong                                            |       Speed | Speedup | Alternative                                     |     Speed |
+| :------------------------------------------------- | ----------: | ------: | :---------------------------------------------- | --------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  |  82.7 GSO/s |   0.77× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 108 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ | 2,056 GSO/s |       – | –                                               |         – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  | 2,062 GSO/s |       – | –                                               |         – |
 
 > Measured November 27, 2026.
 
