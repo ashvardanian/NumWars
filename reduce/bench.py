@@ -22,6 +22,7 @@ from numwars import (
     Settings,
     format_duration,
     measure_average_duration,
+    normalize_dtype_name,
     parse_numpy_dtype,
     print_results_table,
     print_settings,
@@ -107,9 +108,7 @@ def benchmark_numpy(op: str, dtype_str: str, settings: Settings) -> BenchmarkRes
 
     duration = measure_average_duration(func, settings)
     throughput_gibs = bytes_processed / duration / 2**30 if duration > 0 else 0.0
-    output_dtype = dtype_str
-    if op == "norm":
-        output_dtype = "f64"
+    output_dtype = dtype_str if op == "minmax" else normalize_dtype_name(np.asarray(func()).dtype)
 
     return BenchmarkResult(
         library="NumPy",
@@ -146,9 +145,12 @@ def benchmark_numkong(op: str, dtype_str: str, settings: Settings) -> BenchmarkR
 
     duration = measure_average_duration(func, settings)
     throughput_gibs = bytes_processed / duration / 2**30 if duration > 0 else 0.0
-    output_dtype = dtype_str
     if op == "norm":
-        output_dtype = "f64"
+        output_dtype = normalize_dtype_name(func().dtype)
+    elif op == "sum":
+        output_dtype = normalize_dtype_name(nk.sum(t, axis=0, keepdims=True).dtype)
+    else:
+        output_dtype = dtype_str
 
     return BenchmarkResult(
         library="NumKong",

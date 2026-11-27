@@ -12,7 +12,7 @@
 //! NUMWARS_DIMS_WIDTH      128      Columns of `C = A × Bᵀ` in GEMM-shaped suites
 //! NUMWARS_DIMS_DEPTH      1536     Shared dimension of `A` and `B` in GEMM-shaped suites
 //! NUMWARS_SHAPE_POINTS    32       Points per cloud in the shape-distance suite
-//! NUMWARS_DEVICES         cuda:0   CUDA devices in GPU suites, like `cuda:0,cuda:1`, one row per device
+//! NUMWARS_DEVICES         probed   GPUs in GPU suites, like `cuda:0,cuda:1`, `rocm:0` or `metal:0`, one row per device
 //! NUMWARS_SAMPLE_SIZE     50       Criterion samples per benchmark
 
 // Feature unification can switch on `ndarray/blas` for every binary in a `--features all` build,
@@ -30,9 +30,13 @@ use std::time::Duration;
 use criterion::Criterion;
 #[cfg(feature = "forkunion")]
 use forkunion::{ThreadPool, Topology};
+#[cfg(feature = "rand")]
+use numkong::NumberLike;
 use numkong::{bf16, e2m3, e3m2, e4m3, e5m2, f16};
 #[cfg(feature = "forkunion")]
 use numkong::{Dots, DotsPackedMatrix, TensorRef};
+#[cfg(feature = "rand")]
+use rand::RngExt;
 
 // region: Environment variables
 
@@ -119,7 +123,7 @@ pub const GPU_SUITES: [&str; 3] = ["dots", "similarities", "attention"];
 /// Every `NUMWARS_*` setting, read once at the top of `main` and passed down. Mirrors the Python
 /// `Settings` field for field, plus `sample_size`.
 pub struct Settings {
-    pub devices: Option<Vec<usize>>,
+    pub devices: Option<Vec<(Vendor, usize)>>,
     pub filter: String,
     pub filter_pattern: Option<regex::Regex>,
     pub seed: u32,
@@ -140,27 +144,30 @@ impl Settings {
     /// not parse, and prints each as "- Name: value".
     pub fn read(suite: &str) -> Self {
         let devices = env_text("NUMWARS_DEVICES").map(|selection| {
-            let mut ordinals = Vec::new();
+            let mut selectors = Vec::new();
             for item in selection.split(',') {
-                let digits = item.strip_prefix("cuda:").filter(|text| !text.is_empty());
-                let digits = digits.filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()));
-                let Some(ordinal) = digits.and_then(|text| text.parse().ok()) else {
-                    eprintln!("NUMWARS_DEVICES requires CUDA selectors such as cuda:0,cuda:1");
+                let selector = Vendor::ALL.into_iter().find_map(|vendor| {
+                    let digits = item.strip_prefix(vendor.prefix())?.strip_prefix(':')?;
+                    let digits = digits.bytes().all(|byte| byte.is_ascii_digit()).then_some(digits)?;
+                    Some((vendor, digits.parse().ok()?))
+                });
+                let Some(selector) = selector else {
+                    eprintln!("NUMWARS_DEVICES takes selectors such as cuda:0, rocm:0 or metal:0");
                     std::process::exit(1)
                 };
-                // A repeated ordinal would name two rows identically, so the first wins.
-                if !ordinals.contains(&ordinal) {
-                    ordinals.push(ordinal);
+                // A repeated selector would name two rows identically, so the first wins.
+                if !selectors.contains(&selector) {
+                    selectors.push(selector);
                 }
             }
-            ordinals
+            selectors
         });
         if devices.is_some() && !GPU_SUITES.contains(&suite) {
             eprintln!("NUMWARS_DEVICES is unsupported by the {suite} suite, which has no GPU rows");
             std::process::exit(1);
         }
-        if devices.is_some() && !cfg!(feature = "cuda") {
-            eprintln!("NUMWARS_DEVICES needs the {suite} suite built with the `cuda` feature");
+        if devices.is_some() && !cfg!(any(feature = "cuda", feature = "rocm", feature = "metal")) {
+            eprintln!("NUMWARS_DEVICES needs the {suite} suite built with the `cuda`, `rocm` or `metal` feature");
             std::process::exit(1);
         }
         let filter = env_text("NUMWARS_FILTER").unwrap_or_default();
@@ -187,7 +194,10 @@ impl Settings {
     /// Prints every setting as "- Name: value", in the grammar it is read in.
     pub fn print(&self) {
         if let Some(devices) = &self.devices {
-            let selectors: Vec<String> = devices.iter().map(|ordinal| format!("cuda:{ordinal}")).collect();
+            let selectors: Vec<String> = devices
+                .iter()
+                .map(|(vendor, ordinal)| format!("{}:{ordinal}", vendor.prefix()))
+                .collect();
             println!("- Devices: {}", selectors.join(","));
         }
         println!("- Seed: {}", self.seed);
@@ -298,6 +308,19 @@ impl BaselineConvert<f32> for e3m2 {
 
 // endregion
 
+// region: Random Inputs
+
+/// `count` values drawn uniformly from `low..high` and rounded into `Scalar`, the way the Python
+/// suites draw theirs with `rng.uniform` and `rng.integers`.
+#[cfg(feature = "rand")]
+pub fn random_values<Scalar: NumberLike>(rng: &mut impl RngExt, count: usize, low: f32, high: f32) -> Vec<Scalar> {
+    (0..count)
+        .map(|_| Scalar::from_f32(rng.random_range(low..high)))
+        .collect()
+}
+
+// endregion
+
 // region: Parallelism Helpers
 //
 // Shared by every benchmark that drives a NumKong `*_parallel` entry point, so pool setup and
@@ -311,7 +334,7 @@ pub fn topology() -> &'static Topology {
 }
 
 /// Spawn a pool of `threads`, or `None` when the run is single-threaded.
-/// No warm-up pass is needed: NumKong's parallel kernels call `configure_thread` on every worker.
+/// No warm-up pass is needed: NumKong's parallel kernels call `configure_thread_cpu` on every worker.
 #[cfg(feature = "forkunion")]
 pub fn try_spawn_pool(threads: usize) -> Option<ThreadPool> {
     if threads <= 1 {
@@ -356,24 +379,55 @@ pub fn propagate_thread_count(threads: usize) {
 
 // region: GPU Devices
 
-#[cfg(feature = "cuda")]
+/// A GPU vendor, whose prefix opens its `NUMWARS_DEVICES` selectors and row labels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Vendor {
+    Cuda,
+    Rocm,
+    Metal,
+}
+
+impl Vendor {
+    pub const ALL: [Vendor; 3] = [Vendor::Cuda, Vendor::Rocm, Vendor::Metal];
+
+    /// The selector prefix, like `cuda` in `cuda:0`, which is also the vendor's Cargo feature.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Vendor::Cuda => "cuda",
+            Vendor::Rocm => "rocm",
+            Vendor::Metal => "metal",
+        }
+    }
+
+    /// The mask device `ordinal` dispatches with, or an error where the machine or the build lacks it.
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+    fn enabled(self, ordinal: usize) -> Result<numkong::Capabilities, numkong::Error> {
+        match self {
+            Vendor::Cuda => numkong::Capabilities::enabled_cuda(ordinal),
+            Vendor::Rocm => numkong::Capabilities::enabled_rocm(ordinal),
+            Vendor::Metal => numkong::Capabilities::enabled_metal(ordinal),
+        }
+    }
+}
+
+pub mod devices;
+
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 pub use gpu::*;
 
-/// The GPU rows' devices, operands and cuBLASLt rival. NumKong's Rust verbs dispatch with
-/// `Capabilities::CPUS` and a null stream, so these reach its CUDA kernels through the C dispatch
-/// it exports, `nk_find_kernel_punned`, with one device's mask and stream. Every operand lives in
-/// unified memory, which the host fills and checks.
-#[cfg(feature = "cuda")]
+/// The GPU rows' devices and operands. NumKong's Rust verbs dispatch with `Capabilities::CPUS` and
+/// a null stream, so these reach its GPU kernels through the C dispatch it exports,
+/// `nk_find_kernel_punned`, with one device's mask and stream. Every operand lives in unified
+/// memory, which the host fills and checks.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 mod gpu {
     use std::ffi::{c_int, c_void};
 
-    use cudarc::cublas::sys::cublasOperation_t;
-    use cudarc::cublaslt::{result as cublaslt, sys};
     use numkong::{bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, Capabilities, Dots, StorageElement};
     use numkong::{Stream, Tensor, UnifiedAllocator};
     use rand::{rngs::StdRng, RngExt, SeedableRng};
 
-    use super::Settings;
+    use super::{Settings, Vendor};
 
     extern "C" {
         fn nk_find_kernel_punned(
@@ -386,7 +440,8 @@ mod gpu {
     }
 
     // C's `nk_dots_pack_size_punned_t`, `nk_dots_pack_punned_t`, `nk_dots_packed_punned_t` and
-    // `nk_dots_symmetric_punned_t`, which the angular and Euclidean kernels share.
+    // `nk_dots_symmetric_punned_t`, which the angular and Euclidean kernels share. Like the Python
+    // binding, the calls pass no workspace.
     type PackSizeKernel = unsafe extern "C" fn(usize, usize, *mut usize) -> c_int;
     type PackKernel =
         unsafe extern "C" fn(*const c_void, usize, usize, usize, *mut c_void, usize, usize, *mut c_void) -> c_int;
@@ -400,6 +455,8 @@ mod gpu {
         usize,
         usize,
         *mut c_void,
+        usize,
+        *mut c_void,
     ) -> c_int;
     type SymmetricKernel = unsafe extern "C" fn(
         *const c_void,
@@ -409,6 +466,8 @@ mod gpu {
         *mut c_void,
         usize,
         usize,
+        usize,
+        *mut c_void,
         usize,
         *mut c_void,
     ) -> c_int;
@@ -448,10 +507,12 @@ mod gpu {
         usize,
         usize,
         *mut c_void,
+        usize,
+        *mut c_void,
     ) -> c_int;
 
-    /// Workspace offered to cuBLASLt, NVIDIA's recommendation from Hopper on.
-    const WORKSPACE_BYTES: usize = 32 << 20;
+    /// Relative error a GPU row may show against the CPU, which sums in another order.
+    pub const GPU_TOLERANCE: f64 = 1e-3;
 
     /// What a GPU row computes between two rows, which picks its packed and symmetric kernels.
     #[derive(Clone, Copy)]
@@ -472,31 +533,11 @@ mod gpu {
         }
     }
 
-    /// The cuBLASLt types of one GEMM: its operands', its output's, its accumulator's and its scalars'.
-    #[derive(Clone, Copy)]
-    pub struct CublasLtTypes {
-        pub input: sys::cudaDataType,
-        pub output: sys::cudaDataType,
-        pub compute: sys::cublasComputeType_t,
-        pub scale: sys::cudaDataType,
-    }
-
-    /// Floats multiplied into F32 outputs, accumulating in F32.
-    const fn into_f32(input: sys::cudaDataType) -> Option<CublasLtTypes> {
-        Some(CublasLtTypes {
-            input,
-            output: sys::cudaDataType::CUDA_R_32F,
-            compute: sys::cublasComputeType_t::CUBLAS_COMPUTE_32F,
-            scale: sys::cudaDataType::CUDA_R_32F,
-        })
-    }
-
-    /// A scalar NumKong's CUDA kernels take: its C `nk_dtype_t`, the cuBLASLt types of the rival
-    /// GEMM where cuBLASLt multiplies it, and a random operand.
+    /// A scalar NumKong's GPU kernels take: its C `nk_dtype_t`, which each vendor file maps to its
+    /// rival's types, what a rival GEMM multiplies it into, and a random operand.
     pub trait GpuScalar: Dots<Accumulator: Default + Into<f64>> {
         const DTYPE: u32;
-        const CUBLASLT: Option<CublasLtTypes>;
-        /// What cuBLASLt multiplies `Self` into, which is NumKong's accumulator but for F32.
+        /// What a rival GEMM multiplies `Self` into, which is NumKong's accumulator but for F32.
         type Product: StorageElement + Default + Into<f64>;
         /// Uniform over `[-1, 1)` for floats, ±100 for `i8`, up to 200 for `u8`, any nibbles when packed.
         fn random(rng: &mut StdRng) -> Self;
@@ -505,12 +546,6 @@ mod gpu {
     impl GpuScalar for f64 {
         const DTYPE: u32 = 1 << 10;
         type Product = f64;
-        const CUBLASLT: Option<CublasLtTypes> = Some(CublasLtTypes {
-            input: sys::cudaDataType::CUDA_R_64F,
-            output: sys::cudaDataType::CUDA_R_64F,
-            compute: sys::cublasComputeType_t::CUBLAS_COMPUTE_64F,
-            scale: sys::cudaDataType::CUDA_R_64F,
-        });
         fn random(rng: &mut StdRng) -> Self {
             rng.random_range(-1.0..1.0)
         }
@@ -518,7 +553,6 @@ mod gpu {
     impl GpuScalar for f32 {
         const DTYPE: u32 = 1 << 11;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = into_f32(sys::cudaDataType::CUDA_R_32F);
         fn random(rng: &mut StdRng) -> Self {
             rng.random_range(-1.0..1.0)
         }
@@ -526,7 +560,6 @@ mod gpu {
     impl GpuScalar for f16 {
         const DTYPE: u32 = 1 << 12;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = into_f32(sys::cudaDataType::CUDA_R_16F);
         fn random(rng: &mut StdRng) -> Self {
             f16::from_f32(rng.random_range(-1.0..1.0))
         }
@@ -534,7 +567,6 @@ mod gpu {
     impl GpuScalar for bf16 {
         const DTYPE: u32 = 1 << 13;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = into_f32(sys::cudaDataType::CUDA_R_16BF);
         fn random(rng: &mut StdRng) -> Self {
             bf16::from_f32(rng.random_range(-1.0..1.0))
         }
@@ -542,16 +574,13 @@ mod gpu {
     impl GpuScalar for e4m3 {
         const DTYPE: u32 = 1 << 14;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = into_f32(sys::cudaDataType::CUDA_R_8F_E4M3);
         fn random(rng: &mut StdRng) -> Self {
             e4m3::from_f32(rng.random_range(-1.0..1.0))
         }
     }
-    // cuBLASLt multiplies E5M2 only against E4M3
     impl GpuScalar for e5m2 {
         const DTYPE: u32 = 1 << 15;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             e5m2::from_f32(rng.random_range(-1.0..1.0))
         }
@@ -559,7 +588,6 @@ mod gpu {
     impl GpuScalar for e2m3 {
         const DTYPE: u32 = 1 << 18;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             e2m3::from_f32(rng.random_range(-1.0..1.0))
         }
@@ -567,7 +595,6 @@ mod gpu {
     impl GpuScalar for e3m2 {
         const DTYPE: u32 = 1 << 19;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             e3m2::from_f32(rng.random_range(-1.0..1.0))
         }
@@ -575,7 +602,6 @@ mod gpu {
     impl GpuScalar for e2m1x2 {
         const DTYPE: u32 = 1 << 24;
         type Product = f32;
-        const CUBLASLT: Option<CublasLtTypes> = into_f32(sys::cudaDataType::CUDA_R_4F_E2M1);
         fn random(rng: &mut StdRng) -> Self {
             e2m1x2(rng.random())
         }
@@ -583,12 +609,6 @@ mod gpu {
     impl GpuScalar for i8 {
         const DTYPE: u32 = 1 << 2;
         type Product = i32;
-        const CUBLASLT: Option<CublasLtTypes> = Some(CublasLtTypes {
-            input: sys::cudaDataType::CUDA_R_8I,
-            output: sys::cudaDataType::CUDA_R_32I,
-            compute: sys::cublasComputeType_t::CUBLAS_COMPUTE_32I,
-            scale: sys::cudaDataType::CUDA_R_32I,
-        });
         fn random(rng: &mut StdRng) -> Self {
             rng.random_range(-100..=100)
         }
@@ -596,7 +616,6 @@ mod gpu {
     impl GpuScalar for u8 {
         const DTYPE: u32 = 1 << 6;
         type Product = u32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             rng.random_range(0..=200)
         }
@@ -604,7 +623,6 @@ mod gpu {
     impl GpuScalar for i4x2 {
         const DTYPE: u32 = 1 << 16;
         type Product = i32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             i4x2(rng.random())
         }
@@ -612,15 +630,15 @@ mod gpu {
     impl GpuScalar for u4x2 {
         const DTYPE: u32 = 1 << 17;
         type Product = u32;
-        const CUBLASLT: Option<CublasLtTypes> = None;
         fn random(rng: &mut StdRng) -> Self {
             u4x2(rng.random())
         }
     }
 
-    /// One GPU a suite puts rows on: its ordinal, the capabilities it dispatches with, and a stream
-    /// on it, which names the device to every kernel and is freed with it.
+    /// One GPU a suite puts rows on: its vendor and ordinal, the capabilities it dispatches with,
+    /// and a stream on it, which names the device to every kernel and is freed with it.
     pub struct GpuDevice {
+        pub vendor: Vendor,
         pub ordinal: usize,
         pub capabilities: Capabilities,
         pub stream: Stream,
@@ -635,7 +653,7 @@ mod gpu {
     impl GpuDevice {
         /// The suffix naming this device's rows, like `<cuda:0>`.
         pub fn label(&self) -> String {
-            format!("<cuda:{}>", self.ordinal)
+            format!("<{}:{}>", self.vendor.prefix(), self.ordinal)
         }
 
         /// Memory the host and this device both address, where every operand of a GPU row lives.
@@ -670,8 +688,10 @@ mod gpu {
         /// Panics naming `kernel` and this device unless `status` is `nk_success_k`.
         fn check(&self, kernel: &str, status: c_int) {
             assert_eq!(
-                status, 0,
-                "NumKong's {kernel} failed on cuda:{} with status {status}",
+                status,
+                0,
+                "NumKong's {kernel} failed on {}:{} with status {status}",
+                self.vendor.prefix(),
                 self.ordinal
             );
         }
@@ -721,6 +741,8 @@ mod gpu {
                     depth,
                     strides.0,
                     strides.1,
+                    std::ptr::null_mut(),
+                    0,
                     self.stream.as_raw(),
                 )
             };
@@ -752,6 +774,8 @@ mod gpu {
                     strides.1,
                     0,
                     count,
+                    std::ptr::null_mut(),
+                    0,
                     self.stream.as_raw(),
                 )
             };
@@ -842,6 +866,8 @@ mod gpu {
                     std::ptr::null_mut(),
                     0,
                     tokens * heads,
+                    std::ptr::null_mut(),
+                    0,
                     self.stream.as_raw(),
                 )
             };
@@ -864,24 +890,27 @@ mod gpu {
     }
 
     /// The GPUs that carry rows: each one `NUMWARS_DEVICES` names, refusing the run when one cannot
-    /// be opened, or else device zero, skipped on a machine without one.
+    /// be opened, or else device zero of every vendor, skipped where the machine or build lacks it.
     pub fn gpu_devices(settings: &Settings) -> Vec<GpuDevice> {
         let mut devices = Vec::new();
-        for ordinal in settings.devices.clone().unwrap_or_else(|| vec![0]) {
-            let opened = Capabilities::cuda_enabled(ordinal).and_then(|capabilities| {
+        let probed = Vendor::ALL.map(|vendor| (vendor, 0));
+        for (vendor, ordinal) in settings.devices.clone().unwrap_or_else(|| probed.to_vec()) {
+            let opened = vendor.enabled(ordinal).and_then(|capabilities| {
                 Ok(GpuDevice {
+                    vendor,
                     ordinal,
                     capabilities,
                     stream: Stream::new(capabilities, ordinal)?,
                 })
             });
+            let selector = format!("{}:{ordinal}", vendor.prefix());
             match opened {
                 Ok(device) => {
-                    println!("- GPU device: cuda:{ordinal} running {}", device.capabilities);
+                    println!("- GPU device: {selector} running {}", device.capabilities);
                     devices.push(device);
                 }
                 Err(error) if settings.devices.is_some() => {
-                    eprintln!("Requested CUDA device cuda:{ordinal} is unavailable: {error}");
+                    eprintln!("Requested device {selector} is unavailable: {error}");
                     std::process::exit(1);
                 }
                 Err(_) => {}
@@ -916,230 +945,6 @@ mod gpu {
             }
         }
         Ok(())
-    }
-
-    /// One cuBLASLt `C = A × Bᵀ` over row-major operands in unified memory, planned once with the
-    /// algorithm cuBLASLt ranks first, and queued on a device's stream.
-    pub struct CublasLtGemm<'device> {
-        handle: sys::cublasLtHandle_t,
-        description: sys::cublasLtMatmulDesc_t,
-        layouts: [sys::cublasLtMatrixLayout_t; 3],
-        algorithm: sys::cublasLtMatmulAlgo_t,
-        workspace: Tensor<u8, UnifiedAllocator<'device>>,
-        scales: Vec<Tensor<u8, UnifiedAllocator<'device>>>,
-        alpha: [u8; 8],
-        beta: [u8; 8],
-        stream: *mut c_void,
-    }
-
-    /// The row-major operands of one cuBLASLt GEMM, `C = A × Bᵀ`, or `C = A × B` when B is
-    /// `[depth, columns]`, repeated over `batches` with each operand's start moving by its batch
-    /// stride. Strides count elements, ordered A, B, C.
-    #[derive(Clone, Copy)]
-    pub struct CublasLtLayout {
-        pub rows: usize,
-        pub columns: usize,
-        pub depth: usize,
-        pub b_transposed: bool,
-        pub row_strides: [usize; 3],
-        pub batches: usize,
-        pub batch_strides: [usize; 3],
-    }
-
-    impl CublasLtLayout {
-        /// One `[rows, depth] × [columns, depth]ᵀ` over contiguous rows.
-        pub fn new(rows: usize, columns: usize, depth: usize) -> Self {
-            CublasLtLayout {
-                rows,
-                columns,
-                depth,
-                b_transposed: true,
-                row_strides: [depth, depth, columns],
-                batches: 1,
-                batch_strides: [0; 3],
-            }
-        }
-    }
-
-    impl<'device> CublasLtGemm<'device> {
-        /// Plans the GEMM `layout` describes on `device`, or answers the error cuBLASLt gives for
-        /// types or a shape it has no kernel for.
-        pub fn new(
-            device: &'device GpuDevice,
-            types: CublasLtTypes,
-            layout: CublasLtLayout,
-        ) -> Result<Self, cublaslt::CublasError> {
-            use sys::cublasLtMatmulDescAttributes_t::*;
-
-            let CublasLtLayout {
-                rows, columns, depth, ..
-            } = layout;
-            let mut gemm = CublasLtGemm {
-                handle: cublaslt::create_handle()?,
-                description: std::ptr::null_mut(),
-                layouts: [std::ptr::null_mut(); 3],
-                algorithm: unsafe { std::mem::zeroed() },
-                workspace: Tensor::zeros_in(&[WORKSPACE_BYTES], device.allocator()).expect("Failed to allocate"),
-                scales: Vec::new(),
-                alpha: [0; 8],
-                beta: [0; 8],
-                stream: device.stream.as_raw(),
-            };
-            let description = cublaslt::create_matmul_desc(types.compute, types.scale)?;
-            gemm.description = description;
-            let set = |attribute, value: *const c_void, bytes| unsafe {
-                cublaslt::set_matmul_desc_attribute(description, attribute, value, bytes)
-            };
-            // Row-major `A × Bᵀ` is column-major `B × Aᵀ` with B transposed, the TN layout FP8 and INT8 need.
-            let first_operation = match layout.b_transposed {
-                true => cublasOperation_t::CUBLAS_OP_T,
-                false => cublasOperation_t::CUBLAS_OP_N,
-            };
-            let operations = [first_operation, cublasOperation_t::CUBLAS_OP_N];
-            set(
-                CUBLASLT_MATMUL_DESC_TRANSA,
-                (&operations[0] as *const cublasOperation_t).cast(),
-                4,
-            )?;
-            set(
-                CUBLASLT_MATMUL_DESC_TRANSB,
-                (&operations[1] as *const cublasOperation_t).cast(),
-                4,
-            )?;
-            if types.input == sys::cudaDataType::CUDA_R_4F_E2M1 {
-                // FP4 takes a UE4M3 scale per 16 values, here all 1.0, so the tiled layout cannot matter.
-                let mode = sys::cublasLtMatmulMatrixScale_t::CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 as u32;
-                let operands = [
-                    (
-                        columns,
-                        CUBLASLT_MATMUL_DESC_A_SCALE_MODE,
-                        CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
-                    ),
-                    (
-                        rows,
-                        CUBLASLT_MATMUL_DESC_B_SCALE_MODE,
-                        CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
-                    ),
-                ];
-                for (outer, mode_attribute, pointer_attribute) in operands {
-                    let bytes = outer.next_multiple_of(128) * (depth / 16).next_multiple_of(4);
-                    let ones = Tensor::full_in(&[bytes], 0x38u8, device.allocator()).expect("Failed to allocate");
-                    let pointer = ones.as_ptr();
-                    set(mode_attribute, (&mode as *const u32).cast(), 4)?;
-                    set(
-                        pointer_attribute,
-                        (&pointer as *const *const u8).cast(),
-                        size_of::<*const u8>(),
-                    )?;
-                    gemm.scales.push(ones);
-                }
-            }
-            let (depth, columns, rows) = (depth as u64, columns as u64, rows as u64);
-            let [a_stride, b_stride, c_stride] = layout.row_strides.map(|stride| stride as i64);
-            let (b_rows, b_columns) = if layout.b_transposed {
-                (depth, columns)
-            } else {
-                (columns, depth)
-            };
-            gemm.layouts[0] = cublaslt::create_matrix_layout(types.input, b_rows, b_columns, b_stride)?;
-            gemm.layouts[1] = cublaslt::create_matrix_layout(types.input, depth, rows, a_stride)?;
-            gemm.layouts[2] = cublaslt::create_matrix_layout(types.output, columns, rows, c_stride)?;
-            if layout.batches > 1 {
-                use sys::cublasLtMatrixLayoutAttribute_t::*;
-
-                let count = layout.batches as i32;
-                let [a_batch, b_batch, c_batch] = layout.batch_strides.map(|stride| stride as i64);
-                for (matrix, batch_stride) in gemm.layouts.into_iter().zip([b_batch, a_batch, c_batch]) {
-                    unsafe {
-                        let count_pointer = (&count as *const i32).cast();
-                        cublaslt::set_matrix_layout_attribute(
-                            matrix,
-                            CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
-                            count_pointer,
-                            4,
-                        )?;
-                        let offset_pointer = (&batch_stride as *const i64).cast();
-                        let offset = CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET;
-                        cublaslt::set_matrix_layout_attribute(matrix, offset, offset_pointer, 8)?;
-                    }
-                }
-            }
-            let preference = cublaslt::create_matmul_pref()?;
-            let [first, second, output] = gemm.layouts;
-            let limit = WORKSPACE_BYTES as u64;
-            let attribute = sys::cublasLtMatmulPreferenceAttributes_t::CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES;
-            let heuristic = unsafe {
-                cublaslt::set_matmul_pref_attribute(preference, attribute, (&limit as *const u64).cast(), 8).and_then(
-                    |()| {
-                        cublaslt::get_matmul_algo_heuristic(
-                            gemm.handle,
-                            description,
-                            first,
-                            second,
-                            output,
-                            output,
-                            preference,
-                        )
-                    },
-                )
-            };
-            unsafe { cublaslt::destroy_matmul_pref(preference) }?;
-            gemm.algorithm = heuristic?.algo;
-            (gemm.alpha, gemm.beta) = match types.scale {
-                sys::cudaDataType::CUDA_R_64F => (1f64.to_ne_bytes(), 0f64.to_ne_bytes()),
-                sys::cudaDataType::CUDA_R_32I => ((1u64).to_ne_bytes(), 0u64.to_ne_bytes()),
-                _ => ((1f32.to_bits() as u64).to_ne_bytes(), 0u64.to_ne_bytes()),
-            };
-            Ok(gemm)
-        }
-
-        /// Queues `c = a × bᵀ`, or `a × b`, as planned, on the stream it was planned for.
-        pub fn launch<Input: StorageElement, Output: StorageElement>(
-            &self,
-            a: &Tensor<Input, UnifiedAllocator>,
-            b: &Tensor<Input, UnifiedAllocator>,
-            c: &mut Tensor<Output, UnifiedAllocator>,
-        ) {
-            let [first, second, output] = self.layouts;
-            let (alpha, beta) = (self.alpha.as_ptr().cast(), self.beta.as_ptr().cast());
-            let workspace = self.workspace.as_ptr() as *mut c_void;
-            let target = c.as_mut_ptr().cast::<c_void>();
-            unsafe {
-                cublaslt::matmul(
-                    self.handle,
-                    self.description,
-                    alpha,
-                    beta,
-                    b.as_ptr().cast(),
-                    first,
-                    a.as_ptr().cast(),
-                    second,
-                    target,
-                    output,
-                    target,
-                    output,
-                    &self.algorithm,
-                    workspace,
-                    WORKSPACE_BYTES,
-                    self.stream.cast(),
-                )
-            }
-            .expect("cuBLASLt failed to queue its GEMM");
-        }
-    }
-
-    impl Drop for CublasLtGemm<'_> {
-        fn drop(&mut self) {
-            unsafe {
-                for layout in self.layouts.into_iter().filter(|layout| !layout.is_null()) {
-                    let _ = cublaslt::destroy_matrix_layout(layout);
-                }
-                if !self.description.is_null() {
-                    let _ = cublaslt::destroy_matmul_desc(self.description);
-                }
-                let _ = cublaslt::destroy_handle(self.handle);
-            }
-        }
     }
 }
 

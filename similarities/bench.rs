@@ -14,12 +14,12 @@
 //! visits its upper triangle. Their throughput counts only the n(n+1)/2 pairs of that triangle
 //! times the depth, so a full product earns no credit for the mirrored half.
 //!
-//! A `cuda` build adds angular and Euclidean groups for each GPU in NUMWARS_DEVICES, named like
-//! `similarities/angulars/bf16<cuda:0>`, for every dtype NumKong has CUDA kernels for, counting
-//! pairs times the depth. Operands are random and live in unified memory, every round
-//! synchronizes the stream, and the first round is checked against NumKong's CPU kernel on the
-//! leading rows. The rival does what the CPU rivals do: a cuBLASLt product, then one epilogue
-//! kernel applying norms computed beforehand.
+//! A `cuda`, `rocm` or `metal` build adds angular and Euclidean groups for each GPU in
+//! NUMWARS_DEVICES, named like `similarities/angulars/bf16<cuda:0>`, for every dtype NumKong has
+//! kernels for on that GPU, counting pairs times the depth. Operands are random and live in unified
+//! memory, every round synchronizes the stream, and the first round is checked against NumKong's
+//! CPU kernel on the leading rows. On CUDA the rival does what the CPU rivals do: a cuBLASLt
+//! product, then one epilogue kernel applying norms computed beforehand.
 //!
 //! Run with:
 //! ```bash
@@ -45,15 +45,24 @@ use ndarray::Array2;
 use num_traits::Float;
 use numkong::prelude::*;
 use numkong::{
-    bf16, u1x8, Angulars, Capabilities, Euclideans, SymmetricAngularsOps, SymmetricEuclideansOps, SymmetricHammingsOps,
-    SymmetricJaccardsOps,
+    bf16, u1x8, Angulars, Capabilities, Euclideans, NumberLike, SymmetricAngularsOps, SymmetricEuclideansOps,
+    SymmetricHammingsOps, SymmetricJaccardsOps,
 };
-#[cfg(feature = "cuda")]
-use numkong::{e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, NumberLike, StorageElement, UnifiedAllocator};
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numkong::{e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2, StorageElement, UnifiedAllocator};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
 #[cfg(feature = "cuda")]
-use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, GpuDevice, GpuMetric, GpuScalar};
-use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
+use numwars::devices::cuda;
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numwars::{gpu_check, gpu_devices, GpuDevice, GpuMetric, GpuScalar, Vendor, GPU_TOLERANCE};
+use numwars::{pack_dots_matrix, propagate_thread_count, random_values, try_spawn_pool, Settings};
+
+/// Input ranges matching the Python suite's `build_matrices`.
+const FLOATS: (f32, f32) = (-1.0, 1.0);
+const SIGNED: (f32, f32) = (-100.0, 100.0);
+const UNSIGNED: (f32, f32) = (0.0, 200.0);
 
 // region: SYRK Baselines
 
@@ -143,17 +152,26 @@ where
     ) {
         let tensor_a = Tensor::<T>::from_slice(data_a, &[bs, dim]).expect("Failed to create tensor A");
         let tensor_b = Tensor::<T>::from_slice(data_b, &[bs, dim]).expect("Failed to create tensor B");
+        let mut output = Tensor::<T::SpatialResult>::zeros(&[bs, bs]).expect("Failed to allocate the output");
         match try_spawn_pool(threads) {
             Some(mut pool) => {
                 let packed_b = pack_dots_matrix(&tensor_b, Some(&mut pool));
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.angulars_packed_parallel(&packed_b, &mut pool)))
+                    bench.iter(|| {
+                        tensor_a
+                            .angulars_packed_parallel_into(&packed_b, &mut output, &mut pool)
+                            .expect("parallel packed angulars failed")
+                    })
                 });
             }
             None => {
                 let packed_b = pack_dots_matrix(&tensor_b, None);
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.angulars_packed(&packed_b)))
+                    bench.iter(|| {
+                        tensor_a
+                            .angulars_packed_into(&packed_b, &mut output)
+                            .expect("packed angulars failed")
+                    })
                 });
             }
         }
@@ -363,17 +381,26 @@ where
     ) {
         let tensor_a = Tensor::<T>::from_slice(data_a, &[bs, dim]).expect("Failed to create tensor A");
         let tensor_b = Tensor::<T>::from_slice(data_b, &[bs, dim]).expect("Failed to create tensor B");
+        let mut output = Tensor::<T::SpatialResult>::zeros(&[bs, bs]).expect("Failed to allocate the output");
         match try_spawn_pool(threads) {
             Some(mut pool) => {
                 let packed_b = pack_dots_matrix(&tensor_b, Some(&mut pool));
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.euclideans_packed_parallel(&packed_b, &mut pool)))
+                    bench.iter(|| {
+                        tensor_a
+                            .euclideans_packed_parallel_into(&packed_b, &mut output, &mut pool)
+                            .expect("parallel packed euclideans failed")
+                    })
                 });
             }
             None => {
                 let packed_b = pack_dots_matrix(&tensor_b, None);
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.euclideans_packed(&packed_b)))
+                    bench.iter(|| {
+                        tensor_a
+                            .euclideans_packed_into(&packed_b, &mut output)
+                            .expect("packed euclideans failed")
+                    })
                 });
             }
         }
@@ -576,18 +603,19 @@ fn symmetric_throughput(count: usize, depth: usize) -> Throughput {
     Throughput::Elements((count * (count + 1) / 2 * depth) as u64)
 }
 
-fn bench_angulars_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_angulars_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunNumKongAngulars + RunNdarrayAngulars + RunNalgebraAngulars + 'static,
+    T: NumberLike + RunNumKongAngulars + RunNdarrayAngulars + RunNalgebraAngulars + 'static,
 {
     let (batch_size, dimension) = (settings.batch_size(), settings.dims);
     let total_elements = batch_size * dimension;
-    let data_a = vec![init.clone(); total_elements];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let data_a: Vec<T> = random_values(&mut rng, total_elements, range.0, range.1);
 
     let name = format!("similarities/angulars/{dtype}");
     if settings.selects(&name) {
         let mut group = c.benchmark_group(name);
-        let data_b = vec![init; total_elements];
+        let data_b: Vec<T> = random_values(&mut rng, total_elements, range.0, range.1);
         group.throughput(Throughput::Bytes(
             (2 * total_elements * std::mem::size_of::<T>()) as u64,
         ));
@@ -610,18 +638,19 @@ where
     }
 }
 
-fn bench_euclideans_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_euclideans_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunNumKongEuclideans + RunNdarrayEuclideans + RunNalgebraEuclideans + 'static,
+    T: NumberLike + RunNumKongEuclideans + RunNdarrayEuclideans + RunNalgebraEuclideans + 'static,
 {
     let (batch_size, dimension) = (settings.batch_size(), settings.dims);
     let total_elements = batch_size * dimension;
-    let data_a = vec![init.clone(); total_elements];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let data_a: Vec<T> = random_values(&mut rng, total_elements, range.0, range.1);
 
     let name = format!("similarities/euclideans/{dtype}");
     if settings.selects(&name) {
         let mut group = c.benchmark_group(name);
-        let data_b = vec![init; total_elements];
+        let data_b: Vec<T> = random_values(&mut rng, total_elements, range.0, range.1);
         group.throughput(Throughput::Bytes(
             (2 * total_elements * std::mem::size_of::<T>()) as u64,
         ));
@@ -650,20 +679,20 @@ where
 
 /// Benchmark N×M angular distance matrix.
 pub fn bench_angulars(c: &mut Criterion, settings: &Settings) {
-    bench_angulars_dtype(c, settings, "f32", 1.0f32);
-    bench_angulars_dtype(c, settings, "f64", 1.0f64);
-    bench_angulars_dtype(c, settings, "i8", 1i8);
-    bench_angulars_dtype(c, settings, "u8", 1u8);
-    bench_angulars_dtype(c, settings, "bf16", bf16::from_f32(1.0));
+    bench_angulars_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_angulars_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_angulars_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_angulars_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_angulars_dtype::<bf16>(c, settings, "bf16", FLOATS);
 }
 
 /// Benchmark N×M Euclidean distance matrix.
 pub fn bench_euclideans(c: &mut Criterion, settings: &Settings) {
-    bench_euclideans_dtype(c, settings, "f32", 1.0f32);
-    bench_euclideans_dtype(c, settings, "f64", 1.0f64);
-    bench_euclideans_dtype(c, settings, "i8", 1i8);
-    bench_euclideans_dtype(c, settings, "u8", 1u8);
-    bench_euclideans_dtype(c, settings, "bf16", bf16::from_f32(1.0));
+    bench_euclideans_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_euclideans_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_euclideans_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_euclideans_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_euclideans_dtype::<bf16>(c, settings, "bf16", FLOATS);
 }
 
 /// Benchmark N×M Hamming distance matrix.
@@ -684,17 +713,26 @@ pub fn bench_hammings(c: &mut Criterion, settings: &Settings) {
         let tensor_b =
             Tensor::<u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension]).expect("Failed to create tensor B");
 
+        let mut output = Tensor::<u32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
             Some(mut pool) => {
                 let packed_b = pack_dots_matrix(&tensor_b, Some(&mut pool));
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.hammings_packed_parallel(&packed_b, &mut pool)))
+                    bench.iter(|| {
+                        tensor_a
+                            .hammings_packed_parallel_into(&packed_b, &mut output, &mut pool)
+                            .expect("parallel packed hammings failed")
+                    })
                 });
             }
             None => {
                 let packed_b = pack_dots_matrix(&tensor_b, None);
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.hammings_packed(&packed_b)))
+                    bench.iter(|| {
+                        tensor_a
+                            .hammings_packed_into(&packed_b, &mut output)
+                            .expect("packed hammings failed")
+                    })
                 });
             }
         }
@@ -760,17 +798,26 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
         let tensor_b =
             Tensor::<u1x8>::from_slice(&matrix_b_data, &[batch_size, dimension]).expect("Failed to create tensor B");
 
+        let mut output = Tensor::<f32>::zeros(&[batch_size, batch_size]).expect("Failed to allocate the output");
         match try_spawn_pool(settings.threads) {
             Some(mut pool) => {
                 let packed_b = pack_dots_matrix(&tensor_b, Some(&mut pool));
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.jaccards_packed_parallel(&packed_b, &mut pool)))
+                    bench.iter(|| {
+                        tensor_a
+                            .jaccards_packed_parallel_into(&packed_b, &mut output, &mut pool)
+                            .expect("parallel packed jaccards failed")
+                    })
                 });
             }
             None => {
                 let packed_b = pack_dots_matrix(&tensor_b, None);
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(tensor_a.jaccards_packed(&packed_b)))
+                    bench.iter(|| {
+                        tensor_a
+                            .jaccards_packed_into(&packed_b, &mut output)
+                            .expect("packed jaccards failed")
+                    })
                 });
             }
         }
@@ -823,12 +870,8 @@ pub fn bench_jaccards(c: &mut Criterion, settings: &Settings) {
 // region: GPU Rows
 
 /// Leading rows of a GPU result its first round is checked on.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const CHECKED_ROWS: usize = 16;
-
-/// Relative error a GPU row may show against the CPU, which sums the depth in another order.
-#[cfg(feature = "cuda")]
-const GPU_TOLERANCE: f64 = 1e-3;
 
 /// The rival's epilogue, turning its cuBLASLt products into distances in place from norms computed
 /// beforehand: inverse norms for angular distances, squared ones for Euclidean.
@@ -848,7 +891,7 @@ extern "C" __global__ void epilogue(PRODUCT const *products, double const *row_n
 "#;
 
 /// A rival added to a GPU group, given the metric, both operands and the CPU's leading rows.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 type Rival<T> = fn(
     &mut BenchmarkGroup<'_, WallTime>,
     &str,
@@ -873,11 +916,11 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
     expected: &[f64],
     upper_only: bool,
 ) {
-    let Some(types) = T::CUBLASLT else {
+    let Some(types) = cuda::cublaslt_types::<T>() else {
         return;
     };
     let (rows, columns, depth) = (a.shape()[0], b.shape()[0], a.shape()[1]);
-    let gemm = match CublasLtGemm::new(device, types, CublasLtLayout::new(rows, columns, depth)) {
+    let gemm = match cuda::CublasLtGemm::new(device, types, cuda::CublasLtLayout::new(rows, columns, depth)) {
         Ok(gemm) => gemm,
         Err(error) => return println!("{name}/cublaslt is unavailable: {error}"),
     };
@@ -961,19 +1004,43 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
     unsafe { driver::module::unload(module) }.expect("Failed to unload the epilogue");
 }
 
-#[cfg(feature = "cuda")]
+/// Adds the rival of `device`'s vendor to `group`: cuBLASLt on CUDA, while hipBLASLt and Metal
+/// Performance Shaders have no distance epilogue written for them.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+#[cfg_attr(not(feature = "cuda"), allow(unused_variables))]
+fn bench_rival<T: GpuScalar + NumberLike>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    device: &GpuDevice,
+    metric: GpuMetric,
+    a: &Tensor<T, UnifiedAllocator>,
+    b: &Tensor<T, UnifiedAllocator>,
+    expected: &[f64],
+    upper_only: bool,
+) {
+    match device.vendor {
+        #[cfg(feature = "cuda")]
+        Vendor::Cuda => bench_cublaslt(group, name, device, metric, a, b, expected, upper_only),
+        Vendor::Rocm => println!("{name}/hipblaslt is unavailable: no distance epilogue follows its product"),
+        Vendor::Metal => println!("{name}/mps is unavailable: no distance epilogue follows its product"),
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("devices open only for the vendors this build compiled"),
+    }
+}
+
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn cpu_angulars<T: Angulars>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
     rows.angulars_packed(packed).expect("CPU angulars failed")
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn cpu_euclideans<T: Euclideans>(rows: &Tensor<T>, packed: &DotsPackedMatrix<T>) -> Tensor<T::SpatialResult> {
     rows.euclideans_packed(packed).expect("CPU euclideans failed")
 }
 
 /// GEMM and SYRK groups of `metric` over `T` on each GPU, over random operands in unified memory,
 /// each round synchronized and each first round checked against NumKong's CPU kernel.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_metric_gpu<T: GpuScalar, Output: StorageElement + Default + Into<f64>>(
     c: &mut Criterion,
     settings: &Settings,
@@ -1010,7 +1077,7 @@ fn bench_metric_gpu<T: GpuScalar, Output: StorageElement + Default + Into<f64>>(
                 Some(())
             };
             if (!symmetric && packed.is_none()) || launch(&mut distances).is_none() {
-                println!("{name} is unavailable: NumKong has no CUDA kernel for {dtype}");
+                println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             }
             let leading = count.min(CHECKED_ROWS);
@@ -1038,7 +1105,7 @@ fn bench_metric_gpu<T: GpuScalar, Output: StorageElement + Default + Into<f64>>(
 }
 
 /// Both metrics of `T` on each GPU.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_dtype_gpu<T, Output>(
     c: &mut Criterion,
     settings: &Settings,
@@ -1055,16 +1122,16 @@ fn bench_dtype_gpu<T, Output>(
     bench_metric_gpu(c, settings, devices, euclideans, dtype, cpu_euclideans::<T>, rival);
 }
 
-/// Every dtype NumKong's CUDA kernels take, on each GPU; cuBLASLt races the ones it multiplies.
-#[cfg(feature = "cuda")]
+/// Every dtype NumKong's GPU kernels take, on each GPU; the vendor's rival races the ones it multiplies.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_similarities_gpu(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice]) {
-    bench_dtype_gpu::<f32, _>(c, settings, devices, "f32", Some(bench_cublaslt::<f32>));
-    bench_dtype_gpu::<f64, _>(c, settings, devices, "f64", Some(bench_cublaslt::<f64>));
-    bench_dtype_gpu::<i8, _>(c, settings, devices, "i8", Some(bench_cublaslt::<i8>));
+    bench_dtype_gpu::<f32, _>(c, settings, devices, "f32", Some(bench_rival::<f32>));
+    bench_dtype_gpu::<f64, _>(c, settings, devices, "f64", Some(bench_rival::<f64>));
+    bench_dtype_gpu::<i8, _>(c, settings, devices, "i8", Some(bench_rival::<i8>));
     bench_dtype_gpu::<u8, _>(c, settings, devices, "u8", None);
-    bench_dtype_gpu::<bf16, _>(c, settings, devices, "bf16", Some(bench_cublaslt::<bf16>));
-    bench_dtype_gpu::<f16, _>(c, settings, devices, "f16", Some(bench_cublaslt::<f16>));
-    bench_dtype_gpu::<e4m3, _>(c, settings, devices, "e4m3", Some(bench_cublaslt::<e4m3>));
+    bench_dtype_gpu::<bf16, _>(c, settings, devices, "bf16", Some(bench_rival::<bf16>));
+    bench_dtype_gpu::<f16, _>(c, settings, devices, "f16", Some(bench_rival::<f16>));
+    bench_dtype_gpu::<e4m3, _>(c, settings, devices, "e4m3", Some(bench_rival::<e4m3>));
     bench_dtype_gpu::<e5m2, _>(c, settings, devices, "e5m2", None);
     bench_dtype_gpu::<e2m3, _>(c, settings, devices, "e2m3", None);
     bench_dtype_gpu::<e3m2, _>(c, settings, devices, "e3m2", None);
@@ -1114,7 +1181,7 @@ mod tests {
 
     #[test]
     fn angulars_symmetric_rows_match_serial_oracle() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 8);
         let vectors = small_vectors(count, depth);
         let dot = |i: usize, j: usize| -> f64 {
@@ -1142,7 +1209,7 @@ mod tests {
 
     #[test]
     fn euclideans_symmetric_rows_match_serial_oracle() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 8);
         let vectors = small_vectors(count, depth);
         let expected = |i: usize, j: usize| -> f64 {
@@ -1170,7 +1237,7 @@ mod tests {
 
     #[test]
     fn hammings_symmetric_rows_match_serial_oracle() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         // 72 bits leave the second 64-bit word of every row partly zero-padded
         let (count, depth) = (5, 72);
         let vectors = small_bit_vectors(count, depth);
@@ -1189,7 +1256,7 @@ mod tests {
 
     #[test]
     fn jaccards_symmetric_rows_match_serial_oracle() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (count, depth) = (5, 72);
         let vectors = small_bit_vectors(count, depth);
         let bit = |row: usize, dimension: usize| vectors[(row * depth + dimension) / 8].bits() >> (dimension % 8) & 1;
@@ -1216,18 +1283,18 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("similarities");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     propagate_thread_count(settings.threads);
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     let devices = gpu_devices(&settings);
     let mut criterion = numwars::configure_criterion(&settings);
     bench_angulars(&mut criterion, &settings);
     bench_euclideans(&mut criterion, &settings);
     bench_hammings(&mut criterion, &settings);
     bench_jaccards(&mut criterion, &settings);
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     bench_similarities_gpu(&mut criterion, &settings, &devices);
     criterion.final_summary();
 }

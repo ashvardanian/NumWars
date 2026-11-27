@@ -12,7 +12,7 @@ NUMWARS_DIMS_HEIGHT     1024     Rows of `C = A @ B.T` in GEMM-shaped suites
 NUMWARS_DIMS_WIDTH      128      Columns of `C = A @ B.T` in GEMM-shaped suites
 NUMWARS_DIMS_DEPTH      1536     Shared dimension of `A` and `B` in GEMM-shaped suites
 NUMWARS_SHAPE_POINTS    32       Points per cloud in the shape-distance suite
-NUMWARS_DEVICES         cuda:0   CUDA devices in GPU suites, like `cuda:0,cuda:1`, one row per device
+NUMWARS_DEVICES         vendor:0 GPUs in GPU suites, like `cuda:0,cuda:1`, `rocm:0` or `metal:0`, one row per device
 NUMWARS_OUTPUT          table    Human-readable `table` or machine-readable `json`
 NUMWARS_SCIPY           false    Whether the `similarity` suite also times SciPy
 """
@@ -24,9 +24,7 @@ import time
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar
-
-T = TypeVar("T")
+from typing import Any
 
 # region: Environment variables
 
@@ -36,7 +34,7 @@ def env_text(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
-def env_parsed(name: str, fallback: T, parse: Callable[[str], T | None], expected: str) -> T:
+def env_parsed[T](name: str, fallback: T, parse: Callable[[str], T | None], expected: str) -> T:
     """Reads `name` through `parse`, or `fallback` when unset or empty; exits with status 1 if it does not parse."""
     text = env_text(name)
     if text is None:
@@ -110,6 +108,7 @@ _POOLS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_M
 for _variable in _POOLS:
     os.environ[_variable] = str(_THREADS)
 
+import numkong as nk
 import numpy as np
 
 try:
@@ -131,7 +130,7 @@ class Settings:
     """Every `NUMWARS_*` setting, read once at the top of `main` and passed down. Mirrors the Rust
     `Settings` field for field, less `sample_size` and plus `output`."""
 
-    devices: list[int] | None
+    devices: list[tuple[str, int]] | None
     filter: str
     filter_pattern: re.Pattern[str] | None
     seed: int
@@ -162,12 +161,12 @@ def read_settings(suite: str) -> Settings:
     if selection := env_text("NUMWARS_DEVICES"):
         devices = []
         for item in selection.split(","):
-            match = re.fullmatch(r"cuda:([0-9]+)", item)
+            match = re.fullmatch(f"({'|'.join(VENDORS)}):([0-9]+)", item)
             if match is None:
-                raise SystemExit("NUMWARS_DEVICES requires CUDA selectors such as cuda:0,cuda:1")
-            # A repeated ordinal would name two rows identically, so the first wins.
-            if int(match[1]) not in devices:
-                devices.append(int(match[1]))
+                raise SystemExit("NUMWARS_DEVICES takes selectors such as cuda:0, rocm:0 or metal:0")
+            # A repeated selector would name two rows identically, so the first wins.
+            if (match[1], int(match[2])) not in devices:
+                devices.append((match[1], int(match[2])))
         if suite not in GPU_SUITES:
             raise SystemExit(f"NUMWARS_DEVICES is unsupported by the {suite} suite, which has no GPU rows")
     filter = env_text("NUMWARS_FILTER") or ""
@@ -196,7 +195,7 @@ def read_settings(suite: str) -> Settings:
 def print_settings(settings: Settings) -> None:
     """Prints every setting as "- Name: value", in the grammar it is read in."""
     if settings.devices is not None:
-        print("- Devices: " + ",".join(f"cuda:{ordinal}" for ordinal in settings.devices))
+        print("- Devices: " + ",".join(f"{vendor}:{ordinal}" for vendor, ordinal in settings.devices))
     print(f"- Seed: {settings.seed}")
     print(f"- Filter: {settings.filter or 'none'}")
     print(f"- Warm-up: {spell_duration(settings.warmup)}")
@@ -216,12 +215,22 @@ def print_settings(settings: Settings) -> None:
 # region: GPU Devices
 
 
+# Each vendor's NumKong functions reporting a device's capabilities, and making and freeing a stream on it.
+VENDORS = {
+    "cuda": (nk.capabilities_enabled_cuda, nk.stream_init_cuda, nk.stream_free_cuda),
+    "rocm": (nk.capabilities_enabled_rocm, nk.stream_init_rocm, nk.stream_free_rocm),
+    "metal": (nk.capabilities_enabled_metal, nk.stream_init_metal, nk.stream_free_metal),
+}
+
+
 @dataclass(frozen=True)
 class GpuDevice:
-    """One GPU a suite puts rows on: its ordinal, the NumKong capabilities it dispatches with, and a
-    NumKong stream on it, freed with the device. Operands are PyTorch tensors on it, which NumKong
-    imports through DLPack, as no other Python library holds BF16 and FP8 on a GPU."""
+    """One GPU a suite puts rows on: its vendor, one of `VENDORS`, and ordinal, the NumKong capabilities
+    it dispatches with, and a NumKong stream on it, freed with the device. CUDA and ROCm operands are
+    PyTorch tensors on it, which NumKong imports through DLPack, as no other Python library holds BF16
+    and FP8 on those GPUs."""
 
+    vendor: str
     ordinal: int
     capabilities: Any
     stream: int
@@ -229,37 +238,26 @@ class GpuDevice:
     @property
     def label(self) -> str:
         """The suffix naming this device's rows, like `<cuda:0>`."""
-        return f"<cuda:{self.ordinal}>"
+        return f"<{self.vendor}:{self.ordinal}>"
 
 
 def gpu_devices(settings: Settings) -> list[GpuDevice]:
     """The GPUs that carry rows: each one `NUMWARS_DEVICES` names, refusing the run when one cannot be
-    opened, or else device zero, skipped without a CUDA build of NumKong, PyTorch's, or a GPU."""
-    import numkong as nk
-
+    opened, or else device zero of every vendor, skipped without NumKong's kernels for it or a GPU."""
     requested = settings.devices is not None
-    if not requested and nk.cuda_count_devices() == 0:
-        return []
-    try:
-        import torch
-    except ImportError as error:
-        if requested:
-            raise SystemExit(f"GPU rows hold their operands in PyTorch tensors: {error}") from error
-        return []
     devices = []
-    for ordinal in settings.devices if requested else [0]:
+    for vendor, ordinal in settings.devices if requested else [(vendor, 0) for vendor in VENDORS]:
+        capabilities_enabled, stream_init, stream_free = VENDORS[vendor]
         try:
-            if ordinal >= torch.cuda.device_count():
-                raise ValueError("PyTorch sees no such device")
-            capabilities = nk.cuda_capabilities_enabled(ordinal)
+            capabilities = capabilities_enabled(ordinal)
         except (ValueError, RuntimeError) as error:
             if requested:
-                raise SystemExit(f"Requested CUDA device cuda:{ordinal} is unavailable: {error}") from error
+                raise SystemExit(f"Requested device {vendor}:{ordinal} is unavailable: {error}") from error
             continue
-        device = GpuDevice(ordinal, capabilities, nk.stream_init_cuda(ordinal))
-        weakref.finalize(device, nk.stream_free_cuda, device.stream)
+        device = GpuDevice(vendor, ordinal, capabilities, stream_init(ordinal))
+        weakref.finalize(device, stream_free, device.stream)
         if settings.output == "table":
-            print(f"- GPU device: cuda:{ordinal} running {capabilities!r}")
+            print(f"- GPU device: {vendor}:{ordinal} running {capabilities!r}")
         devices.append(device)
     return devices
 

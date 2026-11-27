@@ -123,10 +123,15 @@ def build_candidates(dtype_str: str, points: int, threads: int, rng: np.random.G
     rows, columns = build_clouds(points, dtype_str, rng), build_clouds(points, dtype_str, rng)
     row_pack, column_pack = nk.shapes_pack(rows, threads=threads), nk.shapes_pack(columns, threads=threads)
     output_dtype = {"f32": "f64", "f16": "f32"}[dtype_str]
-    candidates = [
-        (kind, "NumKong", output_dtype, partial(getattr(nk, f"{kind}_packed"), row_pack, column_pack, threads=threads))
-        for kind in KINDS
-    ]
+    out = np.empty((len(rows), len(columns)), dtype=parse_numpy_dtype(output_dtype))
+    candidates = []
+    for kind in KINDS:
+        options = {"out": out, "threads": threads}
+        if kind != "hausdorffs":
+            size = getattr(nk, f"{kind}_workspace_size")(row_pack, column_pack, threads=threads)
+            options["workspace"] = np.empty(size, np.uint8)
+        call = partial(getattr(nk, f"{kind}_packed"), row_pack, column_pack, **options)
+        candidates.append((kind, "NumKong", output_dtype, call))
 
     row_frames, column_frames = (
         [principal_frame(cloud) for cloud in rows],

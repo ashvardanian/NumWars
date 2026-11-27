@@ -20,30 +20,51 @@ criterion = {version = "0.8", default-features = false}
 forkunion = {version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", optional = true}
 half = {version = "2.4", optional = true}
 num-traits = {version = "0.2", optional = true}
-numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", default-features = false, features = ["std"]}
+numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", rev = "d8df8d51b2f6250b8f3f1b8c9999884067050023", default-features = false, features = ["std"]}
 rand = {version = "0.10", optional = true}
 regex = "1.11"
 
 # Competitors (all optional)
-argminmax = {version = "0.6", optional = true, default-features = false, features = ["float"]}
+argminmax = {version = "0.7", optional = true, default-features = false, features = ["float"]}
 blas-src = {version = "0.14", optional = true, default-features = false, features = ["openblas"]}
-candle-core = {version = "0.9", optional = true, default-features = false}
-candle-nn = {version = "0.9", optional = true, default-features = false}
+candle-core = {version = "0.11", optional = true, default-features = false}
+candle-nn = {version = "0.11", optional = true, default-features = false}
 cudarc = {version = "0.19", optional = true, default-features = false, features = ["std", "cublas", "cublaslt", "nvrtc", "cuda-13000", "dynamic-loading"]}
 faer = {version = "0.24", optional = true}
-geo = {version = "0.32", optional = true}
+geo = {version = "0.33", optional = true}
 lapjv = {version = "0.3", optional = true}
+libloading = {version = "0.9", optional = true}
 matrixmultiply = {version = "0.3", optional = true, features = ["threading"]}
-nalgebra = {version = "0.34", optional = true}
+nalgebra = {version = "0.35", optional = true}
 ndarray = {version = "0.17", optional = true}
 ndarray-stats = {version = "0.7", optional = true}
+objc2 = {version = "0.6", optional = true}
+objc2-metal = {version = "0.3", optional = true, default-features = false, features = [
+  "std",
+  "block2",
+  "MTLAllocation",
+  "MTLBuffer",
+  "MTLCommandBuffer",
+  "MTLCommandQueue",
+  "MTLDevice",
+  "MTLResource",
+]}
+objc2-metal-performance-shaders = {version = "0.3", optional = true, default-features = false, features = [
+  "std",
+  "MPSCore",
+  "MPSCoreTypes",
+  "MPSKernel",
+  "MPSMatrix",
+  "MPSMatrixMultiplication",
+  "MPSMatrixTypes",
+]}
 openblas-src = {version = "0.10", optional = true, features = ["cblas"]}
-polars = {version = "0.53", optional = true, default-features = false, features = ["lazy"]}
+polars = {version = "0.55", optional = true, default-features = false, features = ["lazy"]}
 wide = {version = "1.1", optional = true}
 
 [features]
 all = ["bench_similarity", "bench_each", "bench_dots", "bench_geospatial", "bench_similarities", "bench_maxsim", "bench_reduce", "bench_mesh", "bench_attention"]
-bench_attention = ["half", "numkong/parallel", "forkunion", "dep:candle-core", "dep:candle-nn"]
+bench_attention = ["rand", "half", "numkong/parallel", "forkunion", "dep:candle-core", "dep:candle-nn"]
 bench_dots = [
   "rand",
   "ndarray",
@@ -77,10 +98,21 @@ bench_similarities = [
   "blas-src",
   "openblas-src",
 ]
-bench_similarity = ["rand", "num-traits", "half", "ndarray", "ndarray-stats", "nalgebra"]
+bench_similarity = ["rand", "num-traits", "half", "ndarray", "ndarray-stats", "nalgebra", "blas-src", "openblas-src"]
 # GPU rows of the `dots`, `similarities` and `attention` suites, against cuBLASLt
 cuda = ["numkong/cuda", "dep:cudarc", "rand"]
 default = []
+# The same GPU rows on Apple GPUs, against Metal Performance Shaders and candle on the same device
+metal = [
+  "dep:objc2",
+  "dep:objc2-metal",
+  "dep:objc2-metal-performance-shaders",
+  "candle-core?/metal",
+  "candle-nn?/metal",
+  "rand",
+]
+# The same GPU rows on AMD GPUs, against hipBLASLt loaded at run time
+rocm = ["numkong/rocm", "dep:libloading", "rand"]
 
 [[bench]]
 harness = false

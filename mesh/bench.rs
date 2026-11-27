@@ -23,7 +23,7 @@ use std::hint::black_box;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use nalgebra::{Matrix3, SymmetricEigen, Vector3};
-use numkong::{f16, Capabilities, NumberLike, Shapes, ShapesPackedMatrix};
+use numkong::{f16, Capabilities, NumberLike, Shapes, ShapesPackedMatrix, Stream, UnifiedAllocator};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt, SeedableRng};
 
@@ -185,11 +185,25 @@ fn run_numkong<T: Shapes + Sync>(
     let row_pack = pack(&row_slices).expect("Failed to pack rows");
     let column_pack = pack(&column_slices).expect("Failed to pack columns");
     let mut distances = vec![T::Distance::default(); rows.len() * columns.len()];
+    let stream = Stream::default(Capabilities::enabled_cpu());
+    let points = rows.iter().chain(columns).map(Vec::len).max().unwrap_or(0);
+    let workspace_bytes = match kind {
+        ShapeKind::Chamfers => T::chamfers_workspace_size(points, points, stream.capabilities()),
+        ShapeKind::Hausdorffs => Ok(0),
+        ShapeKind::WassersteinProcrustes => {
+            T::wassersteinprocrustes_workspace_size(points, points, stream.capabilities())
+        }
+        ShapeKind::GromovWassersteins => T::gromovwassersteins_workspace_size(points, points, stream.capabilities()),
+    };
+    let mut workspace = Vec::new_in(UnifiedAllocator::new(&stream));
+    workspace.resize(workspace_bytes.expect("Failed to size the workspace"), 0u8);
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
             let columns = &column_pack;
             match (kind, pool.as_mut()) {
-                (ShapeKind::Chamfers, None) => row_pack.chamfers(columns, &mut distances, None, T::UNBOUNDED),
+                (ShapeKind::Chamfers, None) => stream.scope(|scope| {
+                    row_pack.chamfers_on(scope, columns, &mut distances, None, T::UNBOUNDED, &mut workspace)
+                }),
                 (ShapeKind::Chamfers, Some(pool)) => {
                     row_pack.chamfers_parallel(columns, &mut distances, None, T::UNBOUNDED, pool)
                 }
@@ -197,13 +211,15 @@ fn run_numkong<T: Shapes + Sync>(
                 (ShapeKind::Hausdorffs, Some(pool)) => {
                     row_pack.hausdorffs_parallel(columns, &mut distances, None, T::UNBOUNDED, pool)
                 }
-                (ShapeKind::WassersteinProcrustes, None) => {
-                    row_pack.wassersteinprocrustes(columns, &mut distances, None)
-                }
+                (ShapeKind::WassersteinProcrustes, None) => stream.scope(|scope| {
+                    row_pack.wassersteinprocrustes_on(scope, columns, &mut distances, None, &mut workspace)
+                }),
                 (ShapeKind::WassersteinProcrustes, Some(pool)) => {
                     row_pack.wassersteinprocrustes_parallel(columns, &mut distances, None, pool)
                 }
-                (ShapeKind::GromovWassersteins, None) => row_pack.gromovwassersteins(columns, &mut distances, None),
+                (ShapeKind::GromovWassersteins, None) => stream.scope(|scope| {
+                    row_pack.gromovwassersteins_on(scope, columns, &mut distances, None, &mut workspace)
+                }),
                 (ShapeKind::GromovWassersteins, Some(pool)) => {
                     row_pack.gromovwassersteins_parallel(columns, &mut distances, None, pool)
                 }
@@ -323,7 +339,7 @@ mod tests {
 
     #[test]
     fn wasserstein_procrustes_baseline_matches_numkong() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let mut rng = StdRng::seed_from_u64(42);
         let a = generate_point_cloud::<f32>(&mut rng, 32);
         let b = generate_point_cloud::<f32>(&mut rng, 32);
@@ -344,8 +360,8 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("mesh");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
     bench_shapes(&mut criterion, &settings);

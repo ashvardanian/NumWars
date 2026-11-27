@@ -6,12 +6,13 @@ Computes O = softmax(Q K^T / sqrt(d)) V for a single ragged segment with 8 heads
 comparing NumKong's pre-packed KV-cache kernels against PyTorch's fused CPU
 `scaled_dot_product_attention` and a NumPy matmul + softmax baseline.
 
-With a CUDA build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like
-`attention/numkong/bf16/16384x128x16384<cuda:0>` for every dtype NumKong's CUDA attention takes,
+With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like
+`attention/numkong/bf16/16384x128x16384<cuda:0>` for every dtype NumKong's GPU attention takes,
 against PyTorch's fused `scaled_dot_product_attention` under each backend that accepts the shape,
-labelled like `<cudnn,cuda:0>`, and a CuPy matmul + softmax floor mirroring the NumPy one. Every
-round synchronizes, and a first round that strays from NumKong's CPU attention on the leading
-queries is marked ✗.
+labelled like `<cudnn,cuda:0>`, and on CUDA a CuPy matmul + softmax floor mirroring the NumPy one.
+A Metal device adds PyTorch's MPS and MLX's fused attention, labelled like `<metal:0>`, and none of
+NumKong's, whose Python binding runs Metal memory on its CPU kernels. Every round synchronizes, and a
+first round that strays from NumKong's CPU attention on the leading queries is marked ✗.
 
 Can be run with uv:
     uv run --with numkong,numpy,tabulate,torch attention/bench.py
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from devices import cuda, metal, rocm
 from numwars import (
     GpuDevice,
     Settings,
@@ -97,9 +99,12 @@ def benchmark_numkong(
     kv_offsets = np.array([0, kv_length], dtype=np.uint32)
     query_offsets = np.array([0, query_count], dtype=np.uint32)
     packed = nk.attention_pack(keys, values, key_offsets=kv_offsets, depth=head_dim, threads=settings.threads)
+    outputs = nk.zeros((query_count, row_width), dtype="float32")
 
     duration = measure_average_duration(
-        lambda: nk.attention_packed(queries, packed, query_offsets=query_offsets, threads=settings.threads),
+        lambda: nk.attention_packed(
+            queries, packed, query_offsets=query_offsets, out=outputs, threads=settings.threads
+        ),
         settings,
     )
     num_operations = attention_operations(kv_length, head_dim, query_count)
@@ -177,30 +182,35 @@ def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: S
 GPU_TOLERANCE = 1e-3
 
 # Relative error NumKong's GPU rows may show against its CPU attention per input dtype: the CPU rounds
-# `bf16` and `e4m3` probabilities to BF16, so two roundings that fall differently still agree.
-NUMKONG_TOLERANCES = {"bf16": 2**-6, "f16": GPU_TOLERANCE, "e4m3": 2**-6, "i8": GPU_TOLERANCE}
+# `bf16` and `e4m3` probabilities to BF16, so two roundings that fall differently still agree, and SM120
+# rounds `e4m3` probabilities to E4M3 for its native MMAs, half an ULP of a 3-bit mantissa.
+NUMKONG_TOLERANCES = {"bf16": 2**-6, "f16": GPU_TOLERANCE, "e4m3": 2**-4, "i8": GPU_TOLERANCE}
 
 # Leading queries a GPU result's first round is compared on.
 CHECKED_ROWS = 16
 
-# NumKong's CUDA attention dtypes and the PyTorch type holding their bits.
+# NumKong's GPU attention dtypes and the PyTorch type holding their bits.
 GPU_DTYPES = {"bf16": "bfloat16", "f16": "float16", "e4m3": "float8_e4m3fn", "i8": "int8"}
 
-# PyTorch's fused attention backends on CUDA, by the name their rows carry.
-SDPA_BACKENDS = {"cudnn": "CUDNN_ATTENTION", "flash": "FLASH_ATTENTION", "efficient": "EFFICIENT_ATTENTION"}
+# The libraries with GPU rows, by the slug their row names carry.
+GPU_LIBRARIES = {"numkong": "NumKong", "torch": "PyTorch", "mlx": "MLX"}
 
 
-def gpu_operands(device: GpuDevice, rows: int, width: int, dtype_str: str, rng: np.random.Generator):
-    """Random `[rows, width]` operands as a host array NumKong's CPU kernels read, and the same bits in a
-    PyTorch tensor on `device`: floats normal with a 0.3 deviation and `i8` within ±32, as the CPU rows draw."""
+def gpu_operands(rows: int, width: int, dtype_str: str, rng: np.random.Generator) -> np.ndarray:
+    """Random `[rows, width]` operands as a host array NumKong's CPU kernels read: floats normal with a 0.3
+    deviation and `i8` within ±32, as the CPU rows draw."""
+    if dtype_str == "i8":
+        return rng.integers(-32, 32, (rows, width)).astype(np.int8)
+    return (rng.standard_normal((rows, width)) * 0.3).astype(np.float32).astype(parse_numpy_dtype(dtype_str))
+
+
+def torch_operand(device: GpuDevice, host: np.ndarray, dtype_str: str):
+    """The bits of `host` in a PyTorch tensor on a CUDA or ROCm `device`, which PyTorch names `cuda:N` for
+    both vendors."""
     import torch
 
-    if dtype_str == "i8":
-        host = rng.integers(-32, 32, (rows, width)).astype(np.int8)
-    else:
-        host = (rng.standard_normal((rows, width)) * 0.3).astype(np.float32).astype(parse_numpy_dtype(dtype_str))
     bits = torch.from_numpy(host.view(f"u{host.itemsize}"))
-    return host, bits.to(f"cuda:{device.ordinal}").view(getattr(torch, GPU_DTYPES[dtype_str]))
+    return bits.to(f"cuda:{device.ordinal}").view(getattr(torch, GPU_DTYPES[dtype_str]))
 
 
 def pinned_offsets(count: int) -> np.ndarray:
@@ -227,41 +237,16 @@ def gpu_result(library: str, dtype_str: str, output_dtype: str, shape: tuple, du
     )
 
 
-def benchmark_gpu(
-    device: GpuDevice, kv_length: int, head_dim: int, query_count: int, dtype_str: str, settings: Settings
-) -> list[BenchmarkResult]:
-    """NumKong's attention on `device` and PyTorch's fused backends, each first round compared with
-    NumKong's CPU attention on the leading queries, printing and marking any mismatch."""
+def numkong_gpu_round(device: GpuDevice, queries, keys, values, head_dim: int, dtype_str: str):
+    """NumKong's attention of PyTorch operands on a CUDA or ROCm `device`, returning its synchronized output."""
     import torch
-    import torch.nn.attention as sdpa
-
-    shape = (kv_length, head_dim, query_count)
-    size = f"{kv_length}x{head_dim}x{query_count}"
-    names = {"numkong": f"attention/numkong/{dtype_str}/{size}{device.label}"}
-    if dtype_str in ("bf16", "f16"):
-        for backend in SDPA_BACKENDS:
-            names[backend] = f"attention/torch/{dtype_str}/{size}<{backend},cuda:{device.ordinal}>"
-    if not any(map(settings.selects, names.values())):
-        return []
-    rng = np.random.default_rng(settings.seed)
-    width = HEAD_COUNT * head_dim
-    (queries_host, queries), (keys_host, keys), (values_host, values) = (
-        gpu_operands(device, rows, width, dtype_str, rng) for rows in (query_count, kv_length, kv_length)
-    )
-    leading = min(CHECKED_ROWS, query_count)
-    reference = nk.attention_pack(
-        keys_host, values_host, key_offsets=np.array([0, kv_length], np.uint32), depth=head_dim
-    )
-    expected = np.asarray(
-        nk.attention_packed(queries_host[:leading], reference, query_offsets=np.array([0, leading], np.uint32))
-    )
 
     nk_dtype = numkong_dtype_name(dtype_str)
     pack_bytes = nk.AttentionPackedMatrix.pack_size(
-        HEAD_COUNT, head_dim, kv_length, 1, nk_dtype, capabilities=int(device.capabilities)
+        HEAD_COUNT, head_dim, keys.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
     )
     storage = torch.empty(pack_bytes, dtype=torch.uint8, device=queries.device)
-    key_offsets, query_offsets = pinned_offsets(kv_length), pinned_offsets(query_count)
+    key_offsets, query_offsets = pinned_offsets(keys.shape[0]), pinned_offsets(queries.shape[0])
     key_values = nk.attention_pack(
         nk.from_dlpack(keys),
         nk.from_dlpack(values),
@@ -270,7 +255,9 @@ def benchmark_gpu(
         out=nk.from_dlpack(storage),
         stream=device.stream,
     )
-    output = torch.empty((query_count, width), dtype=torch.float32, device=queries.device)
+    # The pack reads `key_offsets` on the stream, and they are freed on return.
+    nk.synchronize(device.capabilities, stream=device.stream)
+    output = torch.empty(queries.shape, dtype=torch.float32, device=queries.device)
     queries_tensor, output_tensor = nk.from_dlpack(queries), nk.from_dlpack(output)
 
     def numkong_round():
@@ -280,27 +267,58 @@ def benchmark_gpu(
         nk.synchronize(device.capabilities, stream=device.stream)
         return output
 
-    rounds = {"numkong": (numkong_round, "f32", NUMKONG_TOLERANCES[dtype_str])}
-    if dtype_str in ("bf16", "f16"):
-        heads_first = [
-            tensor.view(-1, HEAD_COUNT, head_dim).transpose(0, 1).contiguous()[None]
-            for tensor in (queries, keys, values)
-        ]
-        # The rivals round their outputs to their input precision, coarser than the keys' summation error.
-        tolerance = max(GPU_TOLERANCE, 2 * torch.finfo(queries.dtype).eps)
-        for backend, member in SDPA_BACKENDS.items():
+    return numkong_round
 
-            def torch_round(member=member):
-                with sdpa.sdpa_kernel(getattr(sdpa.SDPBackend, member)), torch.no_grad():
-                    attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)
-                torch.cuda.synchronize(queries.device)
-                return attended
 
-            rounds[backend] = (torch_round, dtype_str, tolerance)
+def benchmark_gpu(
+    device: GpuDevice, kv_length: int, head_dim: int, query_count: int, dtype_str: str, settings: Settings
+) -> list[BenchmarkResult]:
+    """NumKong's attention on `device` and its vendor's fused rivals, each first round compared with
+    NumKong's CPU attention on the leading queries, printing and marking any mismatch."""
+    import torch
+
+    shape = (kv_length, head_dim, query_count)
+    size = f"{kv_length}x{head_dim}x{query_count}"
+    rng = np.random.default_rng(settings.seed)
+    width = HEAD_COUNT * head_dim
+    hosts = [gpu_operands(rows, width, dtype_str, rng) for rows in (query_count, kv_length, kv_length)]
+    match device.vendor:
+        case "cuda":
+            operands = [torch_operand(device, host, dtype_str) for host in hosts]
+            numkong = {("numkong", device.label): numkong_gpu_round(device, *operands, head_dim, dtype_str)}
+            rivals = cuda.attention_rivals(device, dtype_str, *operands, head_dim)
+        case "rocm":
+            operands = [torch_operand(device, host, dtype_str) for host in hosts]
+            numkong = {("numkong", device.label): numkong_gpu_round(device, *operands, head_dim, dtype_str)}
+            rivals = rocm.attention_rivals(device, dtype_str, *operands, head_dim)
+        case "metal":
+            name = f"attention/numkong/{dtype_str}/{size}{device.label}"
+            if settings.output == "table" and settings.selects(name):
+                print(f"Skipping {name}: {metal.NUMKONG_REFUSAL}")
+            numkong, rivals = {}, metal.attention_rivals(device, dtype_str, hosts, head_dim)
+    # The rivals round their outputs to their input precision, coarser than the keys' summation error.
+    rounds = {key: (one_round, "f32", NUMKONG_TOLERANCES[dtype_str]) for key, one_round in numkong.items()}
+    for key, one_round in rivals.items():
+        rounds[key] = (
+            one_round,
+            dtype_str,
+            max(GPU_TOLERANCE, 2 * torch.finfo(getattr(torch, GPU_DTYPES[dtype_str])).eps),
+        )
+    names = {(slug, label): f"attention/{slug}/{dtype_str}/{size}{label}" for slug, label in rounds}
+    if not any(map(settings.selects, names.values())):
+        return []
+    queries_host, keys_host, values_host = hosts
+    leading = min(CHECKED_ROWS, query_count)
+    reference = nk.attention_pack(
+        keys_host, values_host, key_offsets=np.array([0, kv_length], np.uint32), depth=head_dim
+    )
+    expected = np.asarray(
+        nk.attention_packed(queries_host[:leading], reference, query_offsets=np.array([0, leading], np.uint32))
+    )
 
     results = []
-    for library, (one_round, output_dtype, tolerance) in rounds.items():
-        name = names[library]
+    for (slug, label), (one_round, output_dtype, tolerance) in rounds.items():
+        name = names[slug, label]
         if not settings.selects(name):
             continue
         if settings.output == "table":
@@ -312,16 +330,11 @@ def benchmark_gpu(
             continue
         if found.dim() == 4:  # PyTorch's heads-first [1, heads, queries, depth] back to [queries, heads × depth]
             found = found[0].transpose(0, 1).reshape(query_count, width)
-        mismatch = gpu_check(name, found[:leading].double().cpu().numpy(), expected, False, tolerance)
+        mismatch = gpu_check(name, found[:leading].cpu().double().numpy(), expected, False, tolerance)
         if mismatch:
             print(f"✗ {mismatch}")
         duration = measure_average_duration(one_round, settings)
-        library_name, label = (
-            ("NumKong", device.label)
-            if library == "numkong"
-            else ("PyTorch", names[library][names[library].index("<") :])
-        )
-        results.append(gpu_result(library_name, dtype_str, output_dtype, shape, duration, label, mismatch))
+        results.append(gpu_result(GPU_LIBRARIES[slug], dtype_str, output_dtype, shape, duration, label, mismatch))
     torch.cuda.empty_cache()
     return results
 

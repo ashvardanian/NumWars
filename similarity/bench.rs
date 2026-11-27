@@ -33,16 +33,23 @@ use ndarray_stats::EntropyExt;
 use num_traits::{Float, Num, NumCast};
 use numkong::{
     bf16, e2m3, e3m2, e4m3, e5m2, f16, u1x8, Angular, Capabilities, Dot, Euclidean, Hamming, Jaccard, JensenShannon,
-    KullbackLeibler,
+    KullbackLeibler, NumberLike,
 };
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
-use numwars::{BaselineConvert, Settings};
+use numwars::{random_values, BaselineConvert, Settings};
+
+/// Input ranges matching the Python suite's `random_matrix`, and positive ones for divergences.
+const FLOATS: (f32, f32) = (-1.0, 1.0);
+const SIGNED: (f32, f32) = (-100.0, 100.0);
+const UNSIGNED: (f32, f32) = (0.0, 200.0);
+const PROBABILITIES: (f32, f32) = (0.01, 1.0);
 
 // region: Baseline Implementations
 
 const UNROLL: usize = 8;
 
-#[link(name = "blas")]
 unsafe extern "C" {
     fn cblas_sdot(n: c_int, x: *const f32, incx: c_int, y: *const f32, incy: c_int) -> f32;
     fn cblas_ddot(n: c_int, x: *const f64, incx: c_int, y: *const f64, incy: c_int) -> f64;
@@ -618,19 +625,19 @@ impl<T: Dot> RunNumKongDot for T {
 }
 
 trait RunNalgebraDot: Sized {
-    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
+    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
 impl RunNalgebraDot for f32 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = nalgebra::DVector::<f32>::from_element(dims, v);
-        let b = nalgebra::DVector::<f32>::from_element(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = nalgebra::DVector::<f32>::from_column_slice(a);
+        let b = nalgebra::DVector::<f32>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box(a.dot(&b))));
     }
 }
 impl RunNalgebraDot for f64 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = nalgebra::DVector::<f64>::from_element(dims, v);
-        let b = nalgebra::DVector::<f64>::from_element(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = nalgebra::DVector::<f64>::from_column_slice(a);
+        let b = nalgebra::DVector::<f64>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box(a.dot(&b))));
     }
 }
@@ -644,19 +651,19 @@ impl RunNalgebraDot for e2m3 {}
 impl RunNalgebraDot for e3m2 {}
 
 trait RunNdarrayDot: Sized {
-    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
+    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
 impl RunNdarrayDot for f32 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = ndarray::Array1::<f32>::from_elem(dims, v);
-        let b = ndarray::Array1::<f32>::from_elem(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = ndarray::Array1::<f32>::from(a.to_vec());
+        let b = ndarray::Array1::<f32>::from(b.to_vec());
         group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&b))));
     }
 }
 impl RunNdarrayDot for f64 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = ndarray::Array1::<f64>::from_elem(dims, v);
-        let b = ndarray::Array1::<f64>::from_elem(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = ndarray::Array1::<f64>::from(a.to_vec());
+        let b = ndarray::Array1::<f64>::from(b.to_vec());
         group.bench_function("ndarray", |bench| bench.iter(|| black_box(a.dot(&b))));
     }
 }
@@ -670,23 +677,19 @@ impl RunNdarrayDot for e2m3 {}
 impl RunNdarrayDot for e3m2 {}
 
 trait RunBlasDot: Sized {
-    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
+    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
 impl RunBlasDot for f32 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let n = i32::try_from(dims).expect("dims exceed cblas integer range");
-        let a = vec![v; dims];
-        let b = vec![v; dims];
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let n = i32::try_from(a.len()).expect("dims exceed cblas integer range");
         group.bench_function("blas", |bench| {
             bench.iter(|| unsafe { black_box(cblas_sdot(n, a.as_ptr(), 1, b.as_ptr(), 1)) })
         });
     }
 }
 impl RunBlasDot for f64 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let n = i32::try_from(dims).expect("dims exceed cblas integer range");
-        let a = vec![v; dims];
-        let b = vec![v; dims];
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let n = i32::try_from(a.len()).expect("dims exceed cblas integer range");
         group.bench_function("blas", |bench| {
             bench.iter(|| unsafe { black_box(cblas_ddot(n, a.as_ptr(), 1, b.as_ptr(), 1)) })
         });
@@ -702,30 +705,30 @@ impl RunBlasDot for e2m3 {}
 impl RunBlasDot for e3m2 {}
 
 trait RunNalgebraEuclidean: Sized {
-    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
-    fn run_squared(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
+    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
+    fn run_squared(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
 impl RunNalgebraEuclidean for f32 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = nalgebra::DVector::<f32>::from_element(dims, v);
-        let b = nalgebra::DVector::<f32>::from_element(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = nalgebra::DVector::<f32>::from_column_slice(a);
+        let b = nalgebra::DVector::<f32>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm())));
     }
-    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = nalgebra::DVector::<f32>::from_element(dims, v);
-        let b = nalgebra::DVector::<f32>::from_element(dims, v);
+    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = nalgebra::DVector::<f32>::from_column_slice(a);
+        let b = nalgebra::DVector::<f32>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm_squared())));
     }
 }
 impl RunNalgebraEuclidean for f64 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = nalgebra::DVector::<f64>::from_element(dims, v);
-        let b = nalgebra::DVector::<f64>::from_element(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = nalgebra::DVector::<f64>::from_column_slice(a);
+        let b = nalgebra::DVector::<f64>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm())));
     }
-    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = nalgebra::DVector::<f64>::from_element(dims, v);
-        let b = nalgebra::DVector::<f64>::from_element(dims, v);
+    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = nalgebra::DVector::<f64>::from_column_slice(a);
+        let b = nalgebra::DVector::<f64>::from_column_slice(b);
         group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm_squared())));
     }
 }
@@ -739,13 +742,13 @@ impl RunNalgebraEuclidean for e2m3 {}
 impl RunNalgebraEuclidean for e3m2 {}
 
 trait RunNdarrayEuclidean: Sized {
-    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
-    fn run_squared(_g: &mut BenchmarkGroup<'_, WallTime>, _dims: usize, _v: Self) {}
+    fn run(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
+    fn run_squared(_g: &mut BenchmarkGroup<'_, WallTime>, _a: &[Self], _b: &[Self]) {}
 }
 impl RunNdarrayEuclidean for f32 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = ndarray::Array1::<f32>::from_elem(dims, v);
-        let b = ndarray::Array1::<f32>::from_elem(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = ndarray::Array1::<f32>::from(a.to_vec());
+        let b = ndarray::Array1::<f32>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
                 let diff = &a - &b;
@@ -753,9 +756,9 @@ impl RunNdarrayEuclidean for f32 {
             })
         });
     }
-    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f32) {
-        let a = ndarray::Array1::<f32>::from_elem(dims, v);
-        let b = ndarray::Array1::<f32>::from_elem(dims, v);
+    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
+        let a = ndarray::Array1::<f32>::from(a.to_vec());
+        let b = ndarray::Array1::<f32>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
                 let diff = &a - &b;
@@ -765,9 +768,9 @@ impl RunNdarrayEuclidean for f32 {
     }
 }
 impl RunNdarrayEuclidean for f64 {
-    fn run(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = ndarray::Array1::<f64>::from_elem(dims, v);
-        let b = ndarray::Array1::<f64>::from_elem(dims, v);
+    fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = ndarray::Array1::<f64>::from(a.to_vec());
+        let b = ndarray::Array1::<f64>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
                 let diff = &a - &b;
@@ -775,9 +778,9 @@ impl RunNdarrayEuclidean for f64 {
             })
         });
     }
-    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, dims: usize, v: f64) {
-        let a = ndarray::Array1::<f64>::from_elem(dims, v);
-        let b = ndarray::Array1::<f64>::from_elem(dims, v);
+    fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
+        let a = ndarray::Array1::<f64>::from(a.to_vec());
+        let b = ndarray::Array1::<f64>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
                 let diff = &a - &b;
@@ -853,9 +856,9 @@ impl<T: JensenShannon> RunNumKongJensenShannon for T {
 
 // region: Generic Helpers
 
-fn bench_angular_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_angular_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineAngular + RunNumKongAngular + 'static,
+    T: NumberLike + RunBaselineAngular + RunNumKongAngular + 'static,
 {
     let name = format!("similarity/angular/{dtype}");
     if !settings.selects(&name) {
@@ -864,16 +867,22 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((2 * dims * std::mem::size_of::<T>()) as u64));
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongAngular>::run(&mut group, &a, &b);
     <T as RunBaselineAngular>::run(&mut group, &a, &b);
     group.finish();
 }
 
-fn bench_sqeuclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_sqeuclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineSqEuclidean + RunNumKongSqEuclidean + RunNalgebraEuclidean + RunNdarrayEuclidean + 'static,
+    T: NumberLike
+        + RunBaselineSqEuclidean
+        + RunNumKongSqEuclidean
+        + RunNalgebraEuclidean
+        + RunNdarrayEuclidean
+        + 'static,
 {
     let name = format!("similarity/sqeuclidean/{dtype}");
     if !settings.selects(&name) {
@@ -882,19 +891,19 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((2 * dims * std::mem::size_of::<T>()) as u64));
-    let extra_init = init.clone();
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongSqEuclidean>::run(&mut group, &a, &b);
     <T as RunBaselineSqEuclidean>::run(&mut group, &a, &b);
-    <T as RunNalgebraEuclidean>::run_squared(&mut group, dims, extra_init.clone());
-    <T as RunNdarrayEuclidean>::run_squared(&mut group, dims, extra_init);
+    <T as RunNalgebraEuclidean>::run_squared(&mut group, &a, &b);
+    <T as RunNdarrayEuclidean>::run_squared(&mut group, &a, &b);
     group.finish();
 }
 
-fn bench_euclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_euclidean_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineEuclidean + RunNumKongEuclidean + RunNalgebraEuclidean + RunNdarrayEuclidean + 'static,
+    T: NumberLike + RunBaselineEuclidean + RunNumKongEuclidean + RunNalgebraEuclidean + RunNdarrayEuclidean + 'static,
 {
     let name = format!("similarity/euclidean/{dtype}");
     if !settings.selects(&name) {
@@ -903,19 +912,19 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((2 * dims * std::mem::size_of::<T>()) as u64));
-    let extra_init = init.clone();
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongEuclidean>::run(&mut group, &a, &b);
     <T as RunBaselineEuclidean>::run(&mut group, &a, &b);
-    <T as RunNalgebraEuclidean>::run(&mut group, dims, extra_init.clone());
-    <T as RunNdarrayEuclidean>::run(&mut group, dims, extra_init);
+    <T as RunNalgebraEuclidean>::run(&mut group, &a, &b);
+    <T as RunNdarrayEuclidean>::run(&mut group, &a, &b);
     group.finish();
 }
 
-fn bench_dot_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_dot_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineDot + RunNumKongDot + RunNalgebraDot + RunNdarrayDot + RunBlasDot + 'static,
+    T: NumberLike + RunBaselineDot + RunNumKongDot + RunNalgebraDot + RunNdarrayDot + RunBlasDot + 'static,
 {
     let name = format!("similarity/dot/{dtype}");
     if !settings.selects(&name) {
@@ -924,20 +933,20 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((2 * dims * std::mem::size_of::<T>()) as u64));
-    let extra_init = init.clone();
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongDot>::run(&mut group, &a, &b);
     <T as RunBaselineDot>::run(&mut group, &a, &b);
-    <T as RunNalgebraDot>::run(&mut group, dims, extra_init.clone());
-    <T as RunNdarrayDot>::run(&mut group, dims, extra_init.clone());
-    <T as RunBlasDot>::run(&mut group, dims, extra_init);
+    <T as RunNalgebraDot>::run(&mut group, &a, &b);
+    <T as RunNdarrayDot>::run(&mut group, &a, &b);
+    <T as RunBlasDot>::run(&mut group, &a, &b);
     group.finish();
 }
 
-fn bench_kullbackleibler_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_kullbackleibler_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineKullbackLeibler + RunNumKongKullbackLeibler + RunNdarrayStatsKullbackLeibler + 'static,
+    T: NumberLike + RunBaselineKullbackLeibler + RunNumKongKullbackLeibler + RunNdarrayStatsKullbackLeibler + 'static,
 {
     let name = format!("similarity/kullbackleibler/{dtype}");
     if !settings.selects(&name) {
@@ -946,17 +955,18 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((dims * std::mem::size_of::<T>()) as u64));
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongKullbackLeibler>::run(&mut group, &a, &b);
     <T as RunBaselineKullbackLeibler>::run(&mut group, &a, &b);
     <T as RunNdarrayStatsKullbackLeibler>::run(&mut group, &a, &b);
     group.finish();
 }
 
-fn bench_jensenshannon_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_jensenshannon_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaselineJensenShannon + RunNumKongJensenShannon + 'static,
+    T: NumberLike + RunBaselineJensenShannon + RunNumKongJensenShannon + 'static,
 {
     let name = format!("similarity/jensenshannon/{dtype}");
     if !settings.selects(&name) {
@@ -965,8 +975,9 @@ where
     let dims = settings.dims;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((dims * std::mem::size_of::<T>()) as u64));
-    let a = vec![init.clone(); dims];
-    let b = vec![init; dims];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, dims, range.0, range.1);
     <T as RunNumKongJensenShannon>::run(&mut group, &a, &b);
     <T as RunBaselineJensenShannon>::run(&mut group, &a, &b);
     group.finish();
@@ -978,58 +989,58 @@ where
 
 /// Benchmark true Euclidean distance
 pub fn bench_euclidean(c: &mut Criterion, settings: &Settings) {
-    bench_euclidean_dtype(c, settings, "f32", 1.0f32);
-    bench_euclidean_dtype(c, settings, "f64", 1.0f64);
-    bench_euclidean_dtype(c, settings, "i8", 1i8);
-    bench_euclidean_dtype(c, settings, "u8", 1u8);
-    bench_euclidean_dtype(c, settings, "f16", f16::from_f32(1.0));
-    bench_euclidean_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_euclidean_dtype(c, settings, "e4m3", e4m3::from_f32(1.0));
-    bench_euclidean_dtype(c, settings, "e5m2", e5m2::from_f32(1.0));
-    bench_euclidean_dtype(c, settings, "e2m3", e2m3::from_f32(1.0));
-    bench_euclidean_dtype(c, settings, "e3m2", e3m2::from_f32(1.0));
+    bench_euclidean_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_euclidean_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_euclidean_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_euclidean_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_euclidean_dtype::<f16>(c, settings, "f16", FLOATS);
+    bench_euclidean_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_euclidean_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
+    bench_euclidean_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
+    bench_euclidean_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
+    bench_euclidean_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark squared Euclidean distance
 pub fn bench_sqeuclidean(c: &mut Criterion, settings: &Settings) {
-    bench_sqeuclidean_dtype(c, settings, "f32", 1.0f32);
-    bench_sqeuclidean_dtype(c, settings, "f64", 1.0f64);
-    bench_sqeuclidean_dtype(c, settings, "i8", 1i8);
-    bench_sqeuclidean_dtype(c, settings, "u8", 1u8);
-    bench_sqeuclidean_dtype(c, settings, "f16", f16::from_f32(1.0));
-    bench_sqeuclidean_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_sqeuclidean_dtype(c, settings, "e4m3", e4m3::from_f32(1.0));
-    bench_sqeuclidean_dtype(c, settings, "e5m2", e5m2::from_f32(1.0));
-    bench_sqeuclidean_dtype(c, settings, "e2m3", e2m3::from_f32(1.0));
-    bench_sqeuclidean_dtype(c, settings, "e3m2", e3m2::from_f32(1.0));
+    bench_sqeuclidean_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_sqeuclidean_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_sqeuclidean_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_sqeuclidean_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_sqeuclidean_dtype::<f16>(c, settings, "f16", FLOATS);
+    bench_sqeuclidean_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_sqeuclidean_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
+    bench_sqeuclidean_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
+    bench_sqeuclidean_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
+    bench_sqeuclidean_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark angular distance
 pub fn bench_angular(c: &mut Criterion, settings: &Settings) {
-    bench_angular_dtype(c, settings, "f32", 1.0f32);
-    bench_angular_dtype(c, settings, "f64", 1.0f64);
-    bench_angular_dtype(c, settings, "i8", 1i8);
-    bench_angular_dtype(c, settings, "u8", 1u8);
-    bench_angular_dtype(c, settings, "f16", f16::from_f32(1.0));
-    bench_angular_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_angular_dtype(c, settings, "e4m3", e4m3::from_f32(1.0));
-    bench_angular_dtype(c, settings, "e5m2", e5m2::from_f32(1.0));
-    bench_angular_dtype(c, settings, "e2m3", e2m3::from_f32(1.0));
-    bench_angular_dtype(c, settings, "e3m2", e3m2::from_f32(1.0));
+    bench_angular_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_angular_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_angular_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_angular_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_angular_dtype::<f16>(c, settings, "f16", FLOATS);
+    bench_angular_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_angular_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
+    bench_angular_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
+    bench_angular_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
+    bench_angular_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark dot product
 pub fn bench_dot(c: &mut Criterion, settings: &Settings) {
-    bench_dot_dtype(c, settings, "f32", 1.0f32);
-    bench_dot_dtype(c, settings, "f64", 1.0f64);
-    bench_dot_dtype(c, settings, "i8", 1i8);
-    bench_dot_dtype(c, settings, "u8", 1u8);
-    bench_dot_dtype(c, settings, "f16", f16::from_f32(1.0));
-    bench_dot_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_dot_dtype(c, settings, "e4m3", e4m3::from_f32(1.0));
-    bench_dot_dtype(c, settings, "e5m2", e5m2::from_f32(1.0));
-    bench_dot_dtype(c, settings, "e2m3", e2m3::from_f32(1.0));
-    bench_dot_dtype(c, settings, "e3m2", e3m2::from_f32(1.0));
+    bench_dot_dtype::<f32>(c, settings, "f32", FLOATS);
+    bench_dot_dtype::<f64>(c, settings, "f64", FLOATS);
+    bench_dot_dtype::<i8>(c, settings, "i8", SIGNED);
+    bench_dot_dtype::<u8>(c, settings, "u8", UNSIGNED);
+    bench_dot_dtype::<f16>(c, settings, "f16", FLOATS);
+    bench_dot_dtype::<bf16>(c, settings, "bf16", FLOATS);
+    bench_dot_dtype::<e4m3>(c, settings, "e4m3", FLOATS);
+    bench_dot_dtype::<e5m2>(c, settings, "e5m2", FLOATS);
+    bench_dot_dtype::<e2m3>(c, settings, "e2m3", FLOATS);
+    bench_dot_dtype::<e3m2>(c, settings, "e3m2", FLOATS);
 }
 
 /// Benchmark Hamming distance
@@ -1070,14 +1081,14 @@ pub fn bench_jaccard(c: &mut Criterion, settings: &Settings) {
 
 /// Benchmark Kullback-Leibler divergence
 pub fn bench_kullbackleibler(c: &mut Criterion, settings: &Settings) {
-    bench_kullbackleibler_dtype(c, settings, "f32", 1.0f32);
-    bench_kullbackleibler_dtype(c, settings, "f64", 1.0f64);
+    bench_kullbackleibler_dtype::<f32>(c, settings, "f32", PROBABILITIES);
+    bench_kullbackleibler_dtype::<f64>(c, settings, "f64", PROBABILITIES);
 }
 
 /// Benchmark Jensen-Shannon divergence
 pub fn bench_jensenshannon(c: &mut Criterion, settings: &Settings) {
-    bench_jensenshannon_dtype(c, settings, "f32", 1.0f32);
-    bench_jensenshannon_dtype(c, settings, "f64", 1.0f64);
+    bench_jensenshannon_dtype::<f32>(c, settings, "f32", PROBABILITIES);
+    bench_jensenshannon_dtype::<f64>(c, settings, "f64", PROBABILITIES);
 }
 
 // endregion
@@ -1182,7 +1193,7 @@ mod tests {
 
     #[test]
     fn sqeuclidean_nalgebra_and_ndarray_match_numkong() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (a, b) = ([1.0f64, 2.0, 3.0], [4.0f64, 6.0, 3.0]);
         let numkong = f64::sqeuclidean(&a, &b).unwrap();
         let nalgebra =
@@ -1193,7 +1204,7 @@ mod tests {
 
     #[test]
     fn kullbackleibler_ndarray_stats_matches_numkong() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (p, q) = ([0.1f64, 0.2, 0.3, 0.4], [0.25f64, 0.25, 0.25, 0.25]);
         let numkong = f64::kullbackleibler(&p, &q).unwrap();
         let p_array = ndarray::Array1::from(p.to_vec());
@@ -1208,8 +1219,8 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("similarity");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
     bench_dot(&mut criterion, &settings);

@@ -9,11 +9,12 @@
 //! - numkong (AttentionPackedMatrix::attention on pre-packed KV)
 //! - candle (candle-core matmul + candle-nn softmax_last_dim)
 //!
-//! A `cuda` build adds a group for each GPU in NUMWARS_DEVICES and each dtype NumKong's CUDA
-//! attention takes, named like `attention/bf16<cuda:0>`. Its operands are random and live in
-//! unified memory, every round synchronizes the stream, and the first round is compared with
-//! NumKong's CPU attention on the leading queries. The BF16 and F16 groups race a cuBLASLt
-//! composition shaped like candle's: `Q × Kᵀ` per head, a softmax kernel, then `P × V` per head.
+//! A `cuda`, `rocm` or `metal` build adds a group for each GPU in NUMWARS_DEVICES and each dtype
+//! NumKong's attention takes on that GPU, named like `attention/bf16<cuda:0>`. Its operands are
+//! random and live in unified memory, every round synchronizes the stream, and the first round is
+//! compared with NumKong's CPU attention on the leading queries. On CUDA the BF16 and F16 groups
+//! race a cuBLASLt composition shaped like candle's: `Q × Kᵀ` per head, a softmax kernel, then
+//! `P × V` per head; on Metal they race candle's own composition on the same device.
 //!
 //! Run with:
 //! ```bash
@@ -33,30 +34,43 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 #[cfg(feature = "cuda")]
 use cudarc::{cublaslt::sys::cudaDataType, driver::result as driver};
-use numkong::{bf16, e4m3, f16, Attention, AttentionPackedMatrix, Capabilities, Tensor};
-#[cfg(feature = "cuda")]
-use numkong::{NumberLike, UnifiedAllocator};
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numkong::UnifiedAllocator;
+use numkong::{bf16, e4m3, f16, Attention, AttentionPackedMatrix, Capabilities, NumberLike, Tensor};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
 #[cfg(feature = "cuda")]
-use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, CublasLtTypes, GpuDevice, GpuScalar};
-use numwars::{try_spawn_pool, Settings};
+use numwars::devices::cuda::{self, CublasLtGemm, CublasLtLayout, CublasLtTypes};
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numwars::{gpu_check, gpu_devices, GpuDevice, GpuScalar, Vendor, GPU_TOLERANCE};
+use numwars::{random_values, try_spawn_pool, Settings};
 
 const HEAD_COUNT: usize = 8;
 
+/// Input ranges with the spread of the Python suite's `0.3 × standard_normal` and `integers(-32, 32)`.
+const FLOATS: (f32, f32) = (-0.5, 0.5);
+const SIGNED: (f32, f32) = (-32.0, 32.0);
+
 // region: Per-library runs
 
-fn run_numkong<T: Attention + Clone>(
+fn run_numkong<T: Attention + NumberLike>(
     group: &mut BenchmarkGroup<'_, WallTime>,
-    init: T,
+    range: (f32, f32),
+    seed: u32,
     kv_length: usize,
     head_dim: usize,
     query_count: usize,
     threads: usize,
 ) {
     let row_width = HEAD_COUNT * head_dim;
-    let queries = Tensor::<T>::full(&[query_count, row_width], init.clone()).expect("Failed to create queries");
-    let keys = Tensor::<T>::full(&[kv_length, row_width], init.clone()).expect("Failed to create keys");
-    let values = Tensor::<T>::full(&[kv_length, row_width], init).expect("Failed to create values");
+    let mut rng = StdRng::seed_from_u64(seed.into());
+    let mut random = |rows: usize| {
+        let data: Vec<T> = random_values(&mut rng, rows * row_width, range.0, range.1);
+        Tensor::<T>::from_slice(&data, &[rows, row_width]).expect("Failed to create the operand")
+    };
+    let (queries, keys, values) = (random(query_count), random(kv_length), random(kv_length));
+    let mut outputs = Tensor::<f32>::zeros(&[query_count, row_width]).expect("Failed to allocate the outputs");
     let kv_offsets = [0u32, kv_length as u32];
     let query_offsets = [0u32, query_count as u32];
 
@@ -74,17 +88,18 @@ fn run_numkong<T: Attention + Clone>(
             .expect("Failed to pack the KV cache");
             group.bench_function("numkong", |b| {
                 b.iter(|| {
-                    let outputs = cache
-                        .attention_parallel(
+                    cache
+                        .attention_parallel_into(
                             black_box(&queries.view()),
                             &query_offsets,
                             None,
                             usize::MAX,
                             usize::MAX,
+                            &mut outputs,
                             &mut pool,
                         )
                         .expect("Attention failed");
-                    black_box(outputs)
+                    black_box(&outputs);
                 })
             });
         }
@@ -93,10 +108,17 @@ fn run_numkong<T: Attention + Clone>(
                 .expect("Failed to pack the KV cache");
             group.bench_function("numkong", |b| {
                 b.iter(|| {
-                    let outputs = cache
-                        .attention(black_box(&queries.view()), &query_offsets, None, usize::MAX, usize::MAX)
+                    cache
+                        .attention_into(
+                            black_box(&queries.view()),
+                            &query_offsets,
+                            None,
+                            usize::MAX,
+                            usize::MAX,
+                            &mut outputs,
+                        )
                         .expect("Attention failed");
-                    black_box(outputs)
+                    black_box(&outputs);
                 })
             });
         }
@@ -106,20 +128,20 @@ fn run_numkong<T: Attention + Clone>(
 fn run_candle(
     group: &mut BenchmarkGroup<'_, WallTime>,
     dtype: DType,
+    seed: u32,
     kv_length: usize,
     head_dim: usize,
     query_count: usize,
 ) {
     let device = Device::Cpu;
-    let queries = CandleTensor::full(0.5f32, (1, HEAD_COUNT, query_count, head_dim), &device)
-        .and_then(|t| t.to_dtype(dtype))
-        .expect("Failed to create queries");
-    let keys = CandleTensor::full(0.5f32, (1, HEAD_COUNT, kv_length, head_dim), &device)
-        .and_then(|t| t.to_dtype(dtype))
-        .expect("Failed to create keys");
-    let values = CandleTensor::full(0.5f32, (1, HEAD_COUNT, kv_length, head_dim), &device)
-        .and_then(|t| t.to_dtype(dtype))
-        .expect("Failed to create values");
+    let mut rng = StdRng::seed_from_u64(seed.into());
+    let mut random = |rows: usize| {
+        let data: Vec<f32> = random_values(&mut rng, HEAD_COUNT * rows * head_dim, FLOATS.0, FLOATS.1);
+        CandleTensor::from_vec(data, (1, HEAD_COUNT, rows, head_dim), &device)
+            .and_then(|t| t.to_dtype(dtype))
+            .expect("Failed to create the operand")
+    };
+    let (queries, keys, values) = (random(query_count), random(kv_length), random(kv_length));
     let scale = 1.0 / (head_dim as f64).sqrt();
 
     group.bench_function("candle", |b| {
@@ -172,25 +194,25 @@ pub fn bench_attention(c: &mut Criterion, settings: &Settings) {
     let kv_length = settings.dims_height;
     let head_dim = settings.dims_width;
     let query_count = settings.dims_depth;
-    let threads = settings.threads;
+    let (threads, seed) = (settings.threads, settings.seed);
 
     // candle's CPU backend has no BF16 matmul ("unsupported dtype BF16 for op matmul"),
     // so it competes only in the F16 and F32 groups.
     bench_attention_dtype(c, settings, "bf16", kv_length, head_dim, query_count, |group| {
-        run_numkong(group, bf16::from_f32(0.5), kv_length, head_dim, query_count, threads);
+        run_numkong::<bf16>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
     });
     bench_attention_dtype(c, settings, "f16", kv_length, head_dim, query_count, |group| {
-        run_numkong(group, f16::from_f32(0.5), kv_length, head_dim, query_count, threads);
-        run_candle(group, DType::F16, kv_length, head_dim, query_count);
+        run_numkong::<f16>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
+        run_candle(group, DType::F16, seed, kv_length, head_dim, query_count);
     });
     bench_attention_dtype(c, settings, "e4m3", kv_length, head_dim, query_count, |group| {
-        run_numkong(group, e4m3::from_f32(0.5), kv_length, head_dim, query_count, threads);
+        run_numkong::<e4m3>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
     });
     bench_attention_dtype(c, settings, "i8", kv_length, head_dim, query_count, |group| {
-        run_numkong(group, 16i8, kv_length, head_dim, query_count, threads);
+        run_numkong::<i8>(group, SIGNED, seed, kv_length, head_dim, query_count, threads);
     });
     bench_attention_dtype(c, settings, "f32", kv_length, head_dim, query_count, |group| {
-        run_candle(group, DType::F32, kv_length, head_dim, query_count);
+        run_candle(group, DType::F32, seed, kv_length, head_dim, query_count);
     });
 }
 
@@ -199,17 +221,18 @@ pub fn bench_attention(c: &mut Criterion, settings: &Settings) {
 // region: GPU Rows
 
 /// Leading queries a GPU result's first round is compared on.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const CHECKED_ROWS: usize = 16;
-
-/// Relative error a GPU row may show against the CPU, which sums the keys in another order.
-#[cfg(feature = "cuda")]
-const GPU_TOLERANCE: f64 = 1e-3;
 
 /// Relative error a GPU row may show against the CPU when the CPU rounds the probabilities to BF16,
 /// as it does for `bf16` and `e4m3` inputs, so two roundings that fall differently still agree.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const BF16_PROBABILITIES_TOLERANCE: f64 = 1.0 / 64.0;
+
+/// Relative error a GPU row may show against the CPU's BF16 probabilities when the GPU rounds its
+/// own to E4M3 for native E4M3 MMAs, as SM120 does: one half-ULP of a 3-bit mantissa.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const E4M3_PROBABILITIES_TOLERANCE: f64 = 1.0 / 16.0;
 
 /// The rival's softmax between its two cuBLASLt products, over each row of scores in place and in
 /// the input precision, as candle's CPU composition keeps them: BF16 when `BRAIN` is set, else F16.
@@ -263,13 +286,13 @@ extern "C" __global__ void softmax(unsigned short *scores, unsigned long long co
 "#;
 
 /// A rival added to a GPU group, given the queries, keys, values, depth and the CPU's leading rows.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 type Rival<T> =
     fn(&mut BenchmarkGroup<'_, WallTime>, &str, &GpuDevice, [&Tensor<T, UnifiedAllocator>; 3], usize, &[f32]);
 
 /// NumKong's CPU attention for the leading queries against every key, the reference each GPU
 /// row's first round is compared with.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn cpu_leading_rows<T: GpuScalar + Attention>(
     [queries, keys, values]: [&Tensor<T, UnifiedAllocator>; 3],
     depth: usize,
@@ -299,7 +322,7 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
 ) {
     let Some(CublasLtTypes {
         input, compute, scale, ..
-    }) = T::CUBLASLT
+    }) = cuda::cublaslt_types::<T>()
     else {
         return;
     };
@@ -381,9 +404,100 @@ fn bench_cublaslt<T: GpuScalar + NumberLike>(
     unsafe { driver::module::unload(module) }.expect("Failed to unload the softmax");
 }
 
+/// Adds candle's composition on the same Metal device, `Q × Kᵀ` per head, a softmax, then `P × V`
+/// per head, all in the input precision as on the CPU, to `group` as `candle`, marking a first
+/// round off `expected`.
+#[cfg(feature = "metal")]
+fn bench_candle<T: GpuScalar + NumberLike>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    device: &GpuDevice,
+    [queries, keys, values]: [&Tensor<T, UnifiedAllocator>; 3],
+    depth: usize,
+    expected: &[f32],
+) {
+    let dtype = match T::DTYPE {
+        <bf16 as GpuScalar>::DTYPE => DType::BF16,
+        <f16 as GpuScalar>::DTYPE => DType::F16,
+        _ => return,
+    };
+    let metal = match Device::new_metal(device.ordinal) {
+        Ok(metal) => metal,
+        Err(error) => return println!("{name}/candle is unavailable: {error}"),
+    };
+    let width = queries.shape()[1];
+    let heads = width / depth;
+    // The unified `[tokens, heads × depth]` operands, as candle's `[1, heads, tokens, depth]`.
+    let heads_first = |tensor: &Tensor<T, UnifiedAllocator>| {
+        let values: Vec<f32> = tensor.as_slice().iter().map(|value| value.to_f32()).collect();
+        CandleTensor::from_vec(values, (1, tensor.shape()[0], heads, depth), &metal)
+            .and_then(|tensor| tensor.transpose(1, 2)?.contiguous()?.to_dtype(dtype))
+    };
+    let operands = heads_first(queries).and_then(|q| Ok((q, heads_first(keys)?, heads_first(values)?)));
+    let (queries, keys, values) = match operands {
+        Ok(operands) => operands,
+        Err(error) => return println!("{name}/candle is unavailable: {error}"),
+    };
+    let scale = 1.0 / (depth as f64).sqrt();
+    let launch = || -> candle_core::Result<CandleTensor> {
+        let scores = queries.matmul(&keys.transpose(2, 3)?)?.affine(scale, 0.0)?;
+        let outputs = candle_nn::ops::softmax_last_dim(&scores)?.matmul(&values)?;
+        metal.synchronize()?;
+        Ok(outputs)
+    };
+    let found = launch().and_then(|outputs| {
+        let rows = expected.len() / width;
+        let outputs = outputs
+            .transpose(1, 2)?
+            .narrow(1, 0, rows)?
+            .contiguous()?
+            .flatten_all()?;
+        outputs.to_dtype(DType::F32)?.to_vec1::<f32>()
+    });
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return println!("{name}/candle is unavailable: {error}"),
+    };
+    // The rival rounds its outputs to its input precision, coarser than the keys' summation error.
+    let tolerance = GPU_TOLERANCE.max(if dtype == DType::BF16 {
+        2.0 / 128.0
+    } else {
+        2.0 / 1024.0
+    });
+    if let Err(error) = gpu_check(&format!("{name}/candle"), &found, expected, width, false, tolerance) {
+        println!("✗ {error}");
+    }
+    group.bench_function("candle", |bench| {
+        bench.iter(|| launch().expect("candle failed on Metal"))
+    });
+}
+
+/// Adds the rival of `device`'s vendor to `group`: cuBLASLt on CUDA and candle on Metal, while no
+/// softmax kernel is written for hipBLASLt.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+#[cfg_attr(not(any(feature = "cuda", feature = "metal")), allow(unused_variables))]
+fn bench_rival<T: GpuScalar + NumberLike>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    device: &GpuDevice,
+    operands: [&Tensor<T, UnifiedAllocator>; 3],
+    depth: usize,
+    expected: &[f32],
+) {
+    match device.vendor {
+        #[cfg(feature = "cuda")]
+        Vendor::Cuda => bench_cublaslt(group, name, device, operands, depth, expected),
+        Vendor::Rocm => println!("{name}/hipblaslt is unavailable: no softmax kernel runs between its products"),
+        #[cfg(feature = "metal")]
+        Vendor::Metal => bench_candle(group, name, device, operands, depth, expected),
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("devices open only for the vendors this build compiled"),
+    }
+}
+
 /// The group of `T` on each GPU: NumKong's bidirectional attention over random operands in
 /// unified memory, each round synchronized and the first marked when it strays from the CPU.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_attention_gpu<T: GpuScalar + Attention>(
     c: &mut Criterion,
     settings: &Settings,
@@ -403,7 +517,7 @@ fn bench_attention_gpu<T: GpuScalar + Attention>(
         let keys = device.random::<T>(&[key_count, width], seed + 1);
         let values = device.random::<T>(&[key_count, width], seed + 2);
         let Some(key_values) = device.attention_pack(&keys, &values, depth) else {
-            println!("{name} is unavailable: NumKong has no CUDA attention for {dtype}");
+            println!("{name} is unavailable: NumKong has no GPU attention for {dtype}");
             continue;
         };
         let query_offsets = Tensor::<u32, _>::from_slice_in(&[0, query_count as u32], &[2], device.allocator())
@@ -413,7 +527,7 @@ fn bench_attention_gpu<T: GpuScalar + Attention>(
         let launch = |outputs: &mut Tensor<f32, UnifiedAllocator>| {
             device
                 .attention(&queries, &key_values, &query_offsets, outputs)
-                .expect("No CUDA attention");
+                .expect("No GPU attention");
             device.synchronize();
         };
         launch(&mut outputs);
@@ -434,8 +548,8 @@ fn bench_attention_gpu<T: GpuScalar + Attention>(
     }
 }
 
-/// Every dtype NumKong's CUDA attention takes, on each GPU; cuBLASLt races the 16-bit floats.
-#[cfg(feature = "cuda")]
+/// Every dtype NumKong's GPU attention takes, on each GPU; the vendor's rival races the 16-bit floats.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_attention_gpus(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice]) {
     bench_attention_gpu::<bf16>(
         c,
@@ -443,10 +557,10 @@ fn bench_attention_gpus(c: &mut Criterion, settings: &Settings, devices: &[GpuDe
         devices,
         "bf16",
         BF16_PROBABILITIES_TOLERANCE,
-        Some(bench_cublaslt::<bf16>),
+        Some(bench_rival::<bf16>),
     );
-    bench_attention_gpu::<f16>(c, settings, devices, "f16", GPU_TOLERANCE, Some(bench_cublaslt::<f16>));
-    bench_attention_gpu::<e4m3>(c, settings, devices, "e4m3", BF16_PROBABILITIES_TOLERANCE, None);
+    bench_attention_gpu::<f16>(c, settings, devices, "f16", GPU_TOLERANCE, Some(bench_rival::<f16>));
+    bench_attention_gpu::<e4m3>(c, settings, devices, "e4m3", E4M3_PROBABILITIES_TOLERANCE, None);
     bench_attention_gpu::<i8>(c, settings, devices, "i8", GPU_TOLERANCE, None);
 }
 
@@ -456,14 +570,14 @@ fn bench_attention_gpus(c: &mut Criterion, settings: &Settings, devices: &[GpuDe
 
 fn main() {
     let settings = Settings::read("attention");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     let devices = gpu_devices(&settings);
     let mut criterion = numwars::configure_criterion(&settings);
     bench_attention(&mut criterion, &settings);
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     bench_attention_gpus(&mut criterion, &settings, &devices);
     criterion.final_summary();
 }

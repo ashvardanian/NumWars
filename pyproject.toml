@@ -19,31 +19,37 @@ requires-python = ">=3.12"
 version = "8.0.0-rc.1"
 
 [project.optional-dependencies]
-all = ["numwars[similarity,each,dots,geospatial,mesh,reduce,similarities,attention,ml]"]
-attention = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "torch>=2.6", "tabulate>=0.9"]
-cuda = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "tabulate>=0.9", "ml_dtypes>=0.5.0", "torch>=2.9", "cupy-cuda13x>=14"]
-dots = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "tabulate>=0.9", "ml_dtypes>=0.5.0"]
-each = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "tabulate>=0.9", "ml_dtypes>=0.5.0"]
+all = ["numwars[similarity,each,dots,geospatial,mesh,reduce,similarities,maxsim,attention,ml]"]
+attention = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "torch>=2.15", "tabulate>=0.10"]
+cuda = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0", "torch>=2.15", "cupy-cuda13x>=14.2"]
+dots = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0"]
+each = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0"]
 geospatial = [
   "numkong>=8.0.0-rc.1",
-  "numpy>=2.2",
-  "scipy>=1.15",
-  "scikit-learn>=1.6",
-  "pyproj>=3.7",
-  "tabulate>=0.9",
+  "numpy>=2.5",
+  "scipy>=1.18",
+  "scikit-learn>=1.9",
+  "pyproj>=3.8",
+  "tabulate>=0.10",
 ]
-mesh = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "scipy>=1.15", "pot>=0.9.5", "tabulate>=0.9"]
+maxsim = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0"]
+mesh = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "scipy>=1.18", "pot>=0.9.7", "tabulate>=0.10"]
+# NumKong refuses Metal off Apple, so its kernels come from the sync, not a `tool.uv` setting:
+# `uv sync --extra metal --config-settings-package numkong:cmake.define.NUMKONG_METAL_ARCH=all`.
+metal = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0", "torch>=2.15", "mlx>=0.32"]
 # TensorFlow has no 3.15 wheels yet: `uv run --python 3.13 --extra ml`.
-ml = ["torch>=2.6", "tensorflow>=2.18", "jax>=0.4"]
-reduce = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "tabulate>=0.9"]
-similarities = ["numkong>=8.0.0-rc.1", "numpy>=2.2", "scipy>=1.15", "tabulate>=0.9"]
+ml = ["torch>=2.15", "tensorflow>=2.21", "jax>=0.12"]
+reduce = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10"]
+# PyPI's torch is a CUDA build, so a ROCm box installs PyTorch from PyTorch's ROCm index over it.
+rocm = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "tabulate>=0.10", "ml_dtypes>=0.7.0", "torch>=2.15"]
+similarities = ["numkong>=8.0.0-rc.1", "numpy>=2.5", "scipy>=1.18", "tabulate>=0.10"]
 similarity = [
   "numkong>=8.0.0-rc.1",
-  "numpy>=2.2",
-  "scipy>=1.15",
-  "scikit-learn>=1.6",
-  "tabulate>=0.9",
-  "ml_dtypes>=0.5.0",
+  "numpy>=2.5",
+  "scipy>=1.18",
+  "scikit-learn>=1.9",
+  "tabulate>=0.10",
+  "ml_dtypes>=0.7.0",
 ]
 
 [project.urls]
@@ -69,4 +75,4 @@ known-first-party = ["numwars"]
 combine-as-imports = true
 
 [tool.uv.sources]
-numkong = { git = "https://github.com/ashvardanian/NumKong", branch = "main-v8" }
+numkong = { git = "https://github.com/ashvardanian/NumKong", rev = "d8df8d51b2f6250b8f3f1b8c9999884067050023" }

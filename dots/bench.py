@@ -6,10 +6,12 @@ Computes the GEMM C = A × Bᵀ using NumKong packed matrices and mainstream Pyt
 SYRK C = A × Aᵀ, where NumKong fills the upper triangle and NumPy hands `a @ a.T` to BLAS `syrk`.
 The SYRK rows count only the n(n+1)/2 pairs of one triangle times the depth.
 
-With a CUDA build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like
-`dots/numkong/bf16/16384x16384x16384<cuda:0>` for every dtype NumKong's CUDA kernels take through
-DLPack, against `torch.matmul`, `torch._scaled_mm` and `torch._int_mm`, and CuPy's `matmul`. Their
-operands are random PyTorch tensors, every round synchronizes, and each first round is checked
+With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like
+`dots/numkong/bf16/16384x16384x16384<cuda:0>` for every dtype NumKong's kernels take through DLPack,
+against `torch.matmul`, `torch._scaled_mm` and `torch._int_mm`, and CuPy's `matmul` on CUDA, or
+`torch.matmul` on ROCm. A Metal device adds PyTorch's MPS and MLX rows like
+`dots/mlx/bf16/1024x128x1536<metal:0>`, and none of NumKong's, whose Python binding runs Metal memory
+on its CPU kernels. Operands are random, every round synchronizes, and each first round is checked
 against NumKong's CPU kernel on the leading rows.
 
 Can be run with uv:
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from devices import cuda, metal, rocm
 from numwars import (
     GpuDevice,
     Settings,
@@ -208,7 +211,7 @@ def benchmark_numpy_symmetric(count: int, depth: int, dtype_str: str, settings: 
 GPU_TOLERANCE = 1e-3
 
 # The libraries with GPU rows, by the slug their row names carry.
-GPU_LIBRARIES = {"numkong": "NumKong", "pytorch": "PyTorch", "cupy": "CuPy"}
+GPU_LIBRARIES = {"numkong": "NumKong", "pytorch": "PyTorch", "cupy": "CuPy", "mlx": "MLX"}
 
 # Leading rows of a GPU result its first round is checked on.
 CHECKED_ROWS = 16
@@ -230,21 +233,29 @@ GPU_DTYPES = {
 }
 
 
-def gpu_operands(device: GpuDevice, rows: int, depth: int, dtype_str: str, seed: int):
-    """Random `[rows, depth]` operands as a host array NumKong's CPU kernels read, and the same bits in
-    a PyTorch tensor on `device`: floats in [-1, 1), `i8` within ±100, `u8` up to 200, any packed nibbles."""
-    import torch
-
+def gpu_operands(rows: int, depth: int, dtype_str: str, seed: int) -> np.ndarray:
+    """Random `[rows, depth]` operands as a host array NumKong's CPU kernels read: floats in [-1, 1),
+    `i8` within ±100, `u8` up to 200, any packed nibbles."""
     rng = np.random.default_rng(seed)
     if GPU_DTYPES[dtype_str] == "uint8" and dtype_str != "u8":
-        host = rng.integers(0, 256, size=(rows, depth // 2), dtype=np.uint8)
-    elif dtype_str in ("i8", "u8"):
+        return rng.integers(0, 256, size=(rows, depth // 2), dtype=np.uint8)
+    if dtype_str in ("i8", "u8"):
         host = rng.integers(*((-100, 101) if dtype_str == "i8" else (0, 201)), size=(rows, depth))
-        host = host.astype(parse_numpy_dtype(dtype_str))
-    else:
-        host = build_matrix((rows, depth), dtype_str, rng)
-    bits = torch.from_numpy(host.view(f"u{host.itemsize}"))
-    return host, bits.to(f"cuda:{device.ordinal}").view(getattr(torch, GPU_DTYPES[dtype_str]))
+        return host.astype(parse_numpy_dtype(dtype_str))
+    return build_matrix((rows, depth), dtype_str, rng)
+
+
+def torch_operands(device: GpuDevice, a_host: np.ndarray, b_host: np.ndarray, dtype_str: str):
+    """The bits of `a_host` and `b_host` in PyTorch tensors on a CUDA or ROCm `device`, which PyTorch names
+    `cuda:N` for both vendors, sharing one tensor when they are one array."""
+    import torch
+
+    def placed(host: np.ndarray):
+        bits = torch.from_numpy(host.view(f"u{host.itemsize}"))
+        return bits.to(f"cuda:{device.ordinal}").view(getattr(torch, GPU_DTYPES[dtype_str]))
+
+    a = placed(a_host)
+    return a, a if b_host is a_host else placed(b_host)
 
 
 def cpu_leading_rows(a_host: np.ndarray, b_host: np.ndarray, dtype_str: str) -> np.ndarray:
@@ -253,46 +264,37 @@ def cpu_leading_rows(a_host: np.ndarray, b_host: np.ndarray, dtype_str: str) -> 
     return np.asarray(nk.dots_packed(a_host[:CHECKED_ROWS], packed))
 
 
-def gpu_rivals(dtype_str: str, a, b) -> dict:
-    """The PyTorch and CuPy rounds of `C = A × Bᵀ` for `dtype_str`, by library, each with the output it
-    writes and synchronizes. cuBLASLt multiplies E5M2 only against E4M3, and neither library packs nibbles."""
+def numkong_gpu_round(device: GpuDevice, a, b, output_dtype, depth: int, dtype_str: str, symmetric: bool):
+    """NumKong's GEMM or SYRK of PyTorch operands on a CUDA or ROCm `device`, with the output it writes and
+    synchronizes."""
     import torch
 
-    rounds = {}
+    nk_dtype = numkong_dtype_name(dtype_str)
+    output = torch.empty((a.shape[0], b.shape[0]), dtype=getattr(torch, str(output_dtype)), device=a.device)
+    a_tensor, output_tensor = nk.from_dlpack(a), nk.from_dlpack(output)
+    if symmetric:
 
-    def output(dtype):
-        return torch.empty((a.shape[0], b.shape[0]), dtype=dtype, device=a.device)
+        def numkong_round() -> None:
+            nk.dots_symmetric(a_tensor, dtype=nk_dtype, out=output_tensor, stream=device.stream)
+            nk.synchronize(device.capabilities, stream=device.stream)
 
-    if dtype_str in ("f64", "f32", "f16", "bf16"):
-        product = output(a.dtype)
-        rounds["pytorch"] = (lambda: torch.matmul(a, b.T, out=product), product)
-    elif dtype_str == "e4m3":
-        scale, product = torch.ones((), dtype=torch.float32, device=a.device), output(torch.float32)
-        rounds["pytorch"] = (
-            lambda: torch._scaled_mm(a, b.T, scale, scale, out_dtype=torch.float32, out=product),
-            product,
-        )
-    elif dtype_str == "i8":
-        product = output(torch.int32)
-        rounds["pytorch"] = (lambda: torch._int_mm(a, b.T, out=product), product)
-    try:
-        import cupy
-    except ImportError:
-        cupy = None
-    if cupy is not None and dtype_str in ("f64", "f32", "f16"):
-        cupy_product = output(a.dtype)
-        left, right, target = cupy.from_dlpack(a), cupy.from_dlpack(b).T, cupy.from_dlpack(cupy_product)
-        rounds["cupy"] = (lambda: cupy.matmul(left, right, out=target), cupy_product)
-    return {
-        library: ((lambda multiply=multiply: (multiply(), torch.cuda.synchronize(a.device))), product)
-        for library, (multiply, product) in rounds.items()
-    }
+    else:
+        pack_bytes = nk.PackedMatrix.pack_size(b.shape[0], depth, nk_dtype, capabilities=device.capabilities)
+        storage = torch.empty(pack_bytes, dtype=torch.uint8, device=a.device)
+        packed = nk.dots_pack(nk.from_dlpack(b), dtype=nk_dtype, out=nk.from_dlpack(storage), stream=device.stream)
+
+        def numkong_round() -> None:
+            nk.dots_packed(a_tensor, packed, out=output_tensor, stream=device.stream)
+            nk.synchronize(device.capabilities, stream=device.stream)
+
+    return numkong_round, output
 
 
 def benchmark_gpu(
     device: GpuDevice, height: int, width: int, depth: int, dtype_str: str, workload: str, settings: Settings
 ) -> list[BenchmarkResult]:
-    """NumKong's GEMM or SYRK on `device` and its rivals, each first round checked against NumKong's CPU kernel."""
+    """NumKong's GEMM or SYRK on `device` and its vendor's rivals, each first round checked against
+    NumKong's CPU kernel."""
     import torch
 
     symmetric = workload == "symmetric"
@@ -305,28 +307,22 @@ def benchmark_gpu(
     names = {library: f"dots/{prefix}{library}/{dtype_str}/{shape}{device.label}" for library in GPU_LIBRARIES}
     if not any(map(settings.selects, names.values())):
         return []
-    a_host, a = gpu_operands(device, height, depth, dtype_str, settings.seed)
-    b_host, b = (a_host, a) if symmetric else gpu_operands(device, width, depth, dtype_str, settings.seed + 1)
+    a_host = gpu_operands(height, depth, dtype_str, settings.seed)
+    b_host = a_host if symmetric else gpu_operands(width, depth, dtype_str, settings.seed + 1)
     expected = cpu_leading_rows(a_host, b_host, dtype_str)
-    nk_dtype = numkong_dtype_name(dtype_str)
-    output = torch.empty((height, width), dtype=getattr(torch, str(expected.dtype)), device=a.device)
-    a_tensor, output_tensor = nk.from_dlpack(a), nk.from_dlpack(output)
-    if symmetric:
-
-        def numkong_round() -> None:
-            nk.dots_symmetric(a_tensor, dtype=nk_dtype, out=output_tensor, stream=device.stream)
-            nk.synchronize(device.capabilities, stream=device.stream)
-
-    else:
-        pack_bytes = nk.PackedMatrix.pack_size(width, depth, nk_dtype, capabilities=device.capabilities)
-        storage = torch.empty(pack_bytes, dtype=torch.uint8, device=a.device)
-        packed = nk.dots_pack(nk.from_dlpack(b), dtype=nk_dtype, out=nk.from_dlpack(storage), stream=device.stream)
-
-        def numkong_round() -> None:
-            nk.dots_packed(a_tensor, packed, out=output_tensor, stream=device.stream)
-            nk.synchronize(device.capabilities, stream=device.stream)
-
-    rounds = {"numkong": (numkong_round, output), **gpu_rivals(dtype_str, a, b)}
+    match device.vendor:
+        case "cuda":
+            a, b = torch_operands(device, a_host, b_host, dtype_str)
+            numkong = numkong_gpu_round(device, a, b, expected.dtype, depth, dtype_str, symmetric)
+            rounds = {"numkong": numkong, **cuda.dots_rivals(dtype_str, a, b)}
+        case "rocm":
+            a, b = torch_operands(device, a_host, b_host, dtype_str)
+            numkong = numkong_gpu_round(device, a, b, expected.dtype, depth, dtype_str, symmetric)
+            rounds = {"numkong": numkong, **rocm.dots_rivals(dtype_str, a, b)}
+        case "metal":
+            if settings.output == "table" and settings.selects(names["numkong"]):
+                print(f"Skipping {names['numkong']}: {metal.NUMKONG_REFUSAL}")
+            rounds = metal.dots_rivals(dtype_str, a_host, b_host)
     results = []
     for library, (one_round, round_output) in rounds.items():
         name = names[library]
@@ -335,7 +331,7 @@ def benchmark_gpu(
         if settings.output == "table":
             print(f"Benchmarking {name}")
         one_round()
-        found = round_output[:CHECKED_ROWS].double().cpu().numpy()
+        found = round_output[:CHECKED_ROWS].cpu().double().numpy()
         # Rivals round their outputs to their own precision, which may be coarser than the depth's error.
         tolerance = max(
             GPU_TOLERANCE, 2 * torch.finfo(round_output.dtype).eps if round_output.is_floating_point() else 0

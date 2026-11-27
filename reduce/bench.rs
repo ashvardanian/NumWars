@@ -1,42 +1,50 @@
 //! Benchmark for reduction operations
 //!
 //! Compares NumKong vs baseline Rust implementations, ndarray, polars and argminmax for
-//! reduction operations: sum, min and max with their indices, and row-wise norms.
+//! reduction operations: sum with sum of squares, min and max with their indices, and row-wise norms.
 //!
 //! Run with:
 //! ```bash
 //! cargo bench --features bench_reduce --bench bench_reduce
-//! NUMWARS_FILTER="sum|minmax" cargo bench --features bench_reduce
+//! NUMWARS_FILTER="moments|minmax" cargo bench --features bench_reduce
 //! ```
 //!
 //! Benchmark naming: reduce/{operation}/{dtype}
-//! Examples: reduce/sum/f32, reduce/minmax/u8, reduce/row_norms/f64
+//! Examples: reduce/moments/f32, reduce/minmax/u8, reduce/row_norms/f64
 
 use std::hint::black_box;
 use std::iter::Sum;
+use std::ops::AddAssign;
 
 use argminmax::ArgMinMax;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray::{Array1, Array2};
 use num_traits::Float;
-use numkong::{bf16, f16, Capabilities, Dot, FloatLike, ReduceMinMax, ReduceMoments};
+use numkong::reduce::SumSqToF64;
+use numkong::{bf16, f16, Capabilities, FloatLike, MomentsOps, NumberLike, ReduceMinMax, ReduceMoments, Tensor};
 use polars::prelude::*;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
-use numwars::Settings;
+use numwars::{random_values, Settings};
+
+/// Input ranges matching the Python suite's `build_vector` and `build_matrix`.
+const FLOATS: (f32, f32) = (-1.0, 1.0);
+const UNSIGNED: (f32, f32) = (0.0, 255.0);
 
 // region: Operation Model
 
 #[derive(Clone, Copy)]
 enum ReduceOp {
-    Sum,
+    Moments,
     MinMax,
 }
 
 impl ReduceOp {
     fn slug(self) -> &'static str {
         match self {
-            ReduceOp::Sum => "sum",
+            ReduceOp::Moments => "moments",
             ReduceOp::MinMax => "minmax",
         }
     }
@@ -46,8 +54,11 @@ impl ReduceOp {
 
 // region: Baseline Kernels
 
-fn baseline_sum<T: Copy + Sum>(data: &[T]) -> T {
-    data.iter().copied().sum()
+/// The sum and the sum of squares, the pair NumKong's `reduce_moments` returns.
+fn baseline_moments<T: Float>(data: &[T]) -> (T, T) {
+    data.iter().fold((T::zero(), T::zero()), |(sum, sumsq), &value| {
+        (sum + value, sumsq + value * value)
+    })
 }
 
 /// The indices of the first smallest and the first largest element.
@@ -82,8 +93,8 @@ trait RunBaseline: Sized {
 impl RunBaseline for f32 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f32]) {
         match op {
-            ReduceOp::Sum => {
-                group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_sum(data))));
+            ReduceOp::Moments => {
+                group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_moments(data))));
             }
             ReduceOp::MinMax => {
                 group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_minmax(data))));
@@ -95,8 +106,8 @@ impl RunBaseline for f32 {
 impl RunBaseline for f64 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f64]) {
         match op {
-            ReduceOp::Sum => {
-                group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_sum(data))));
+            ReduceOp::Moments => {
+                group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_moments(data))));
             }
             ReduceOp::MinMax => {
                 group.bench_function("baseline", |bench| bench.iter(|| black_box(baseline_minmax(data))));
@@ -108,14 +119,15 @@ impl RunBaseline for f64 {
 impl RunBaseline for u8 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[u8]) {
         match op {
-            ReduceOp::Sum => {
+            ReduceOp::Moments => {
                 group.bench_function("baseline", |bench| {
                     bench.iter(|| {
-                        let mut acc: u64 = 0;
+                        let (mut sum, mut sumsq): (u64, u64) = (0, 0);
                         for &v in data {
-                            acc += v as u64;
+                            sum += v as u64;
+                            sumsq += v as u64 * v as u64;
                         }
-                        black_box(acc)
+                        black_box((sum, sumsq))
                     })
                 });
             }
@@ -136,9 +148,9 @@ impl<T: ReduceMoments + ReduceMinMax> RunNumKong for T {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[Self]) {
         let stride = std::mem::size_of::<T>();
         match op {
-            ReduceOp::Sum => {
+            ReduceOp::Moments => {
                 group.bench_function("numkong", |bench| {
-                    bench.iter(|| black_box(T::reduce_moments(data, stride).expect("reduce_moments failed").0))
+                    bench.iter(|| black_box(T::reduce_moments(data, stride).expect("reduce_moments failed")))
                 });
             }
             ReduceOp::MinMax => {
@@ -187,8 +199,10 @@ trait RunNdarray: Sized {
 impl RunNdarray for f32 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f32]) {
         let array = Array1::from_vec(data.to_vec());
-        if let ReduceOp::Sum = op {
-            group.bench_function("ndarray", |bench| bench.iter(|| black_box(array.sum())));
+        if let ReduceOp::Moments = op {
+            group.bench_function("ndarray", |bench| {
+                bench.iter(|| black_box((array.sum(), array.dot(&array))))
+            });
         }
     }
 }
@@ -196,8 +210,10 @@ impl RunNdarray for f32 {
 impl RunNdarray for f64 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f64]) {
         let array = Array1::from_vec(data.to_vec());
-        if let ReduceOp::Sum = op {
-            group.bench_function("ndarray", |bench| bench.iter(|| black_box(array.sum())));
+        if let ReduceOp::Moments = op {
+            group.bench_function("ndarray", |bench| {
+                bench.iter(|| black_box((array.sum(), array.dot(&array))))
+            });
         }
     }
 }
@@ -212,25 +228,24 @@ trait RunPolars: Sized {
 impl RunPolars for f32 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f32]) {
         let chunked = Float32Chunked::from_slice("data".into(), data);
-        let _ = match op {
-            ReduceOp::Sum => group.bench_function("polars", |bench| bench.iter(|| black_box(chunked.sum()))),
-            // Values only: `arg_min` and `arg_max` need a Polars feature this build leaves off
-            ReduceOp::MinMax => group.bench_function("polars", |bench| {
+        // Values only: `arg_min` and `arg_max` need a Polars feature this build leaves off
+        if let ReduceOp::MinMax = op {
+            group.bench_function("polars", |bench| {
                 bench.iter(|| black_box((chunked.min(), chunked.max())))
-            }),
-        };
+            });
+        }
     }
 }
 
 impl RunPolars for f64 {
     fn run(op: ReduceOp, group: &mut BenchmarkGroup<'_, WallTime>, data: &[f64]) {
         let chunked = Float64Chunked::from_slice("data".into(), data);
-        let _ = match op {
-            ReduceOp::Sum => group.bench_function("polars", |bench| bench.iter(|| black_box(chunked.sum()))),
-            ReduceOp::MinMax => group.bench_function("polars", |bench| {
+        // Values only: `arg_min` and `arg_max` need a Polars feature this build leaves off
+        if let ReduceOp::MinMax = op {
+            group.bench_function("polars", |bench| {
                 bench.iter(|| black_box((chunked.min(), chunked.max())))
-            }),
-        };
+            });
+        }
     }
 }
 
@@ -241,9 +256,9 @@ impl RunPolars for bf16 {}
 
 // region: Generic Helpers
 
-fn bench_reduce_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: ReduceOp, dtype: &str, init: T)
+fn bench_reduce_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: ReduceOp, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaseline + RunNumKong + RunNdarray + RunPolars + RunArgMinMax + 'static,
+    T: NumberLike + RunBaseline + RunNumKong + RunNdarray + RunPolars + RunArgMinMax + 'static,
 {
     let name = format!("reduce/{}/{}", op.slug(), dtype);
     if !settings.selects(&name) {
@@ -254,7 +269,8 @@ where
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((size * std::mem::size_of::<T>()) as u64));
 
-    let data = vec![init; size];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let data: Vec<T> = random_values(&mut rng, size, range.0, range.1);
     <T as RunBaseline>::run(op, &mut group, &data);
     <T as RunNumKong>::run(op, &mut group, &data);
     <T as RunNdarray>::run(op, &mut group, &data);
@@ -268,18 +284,18 @@ where
 
 // region: Benchmarks
 
-pub fn bench_sum(c: &mut Criterion, settings: &Settings) {
-    bench_reduce_op_dtype(c, settings, ReduceOp::Sum, "f32", 1.0f32);
-    bench_reduce_op_dtype(c, settings, ReduceOp::Sum, "f64", 1.0f64);
-    bench_reduce_op_dtype(c, settings, ReduceOp::Sum, "u8", 1u8);
-    bench_reduce_op_dtype(c, settings, ReduceOp::Sum, "bf16", bf16::from_f32(1.0));
+pub fn bench_moments(c: &mut Criterion, settings: &Settings) {
+    bench_reduce_op_dtype::<f32>(c, settings, ReduceOp::Moments, "f32", FLOATS);
+    bench_reduce_op_dtype::<f64>(c, settings, ReduceOp::Moments, "f64", FLOATS);
+    bench_reduce_op_dtype::<u8>(c, settings, ReduceOp::Moments, "u8", UNSIGNED);
+    bench_reduce_op_dtype::<bf16>(c, settings, ReduceOp::Moments, "bf16", FLOATS);
 }
 
 pub fn bench_minmax(c: &mut Criterion, settings: &Settings) {
-    bench_reduce_op_dtype(c, settings, ReduceOp::MinMax, "f32", 1.0f32);
-    bench_reduce_op_dtype(c, settings, ReduceOp::MinMax, "f64", 1.0f64);
-    bench_reduce_op_dtype(c, settings, ReduceOp::MinMax, "u8", 1u8);
-    bench_reduce_op_dtype(c, settings, ReduceOp::MinMax, "bf16", bf16::from_f32(1.0));
+    bench_reduce_op_dtype::<f32>(c, settings, ReduceOp::MinMax, "f32", FLOATS);
+    bench_reduce_op_dtype::<f64>(c, settings, ReduceOp::MinMax, "f64", FLOATS);
+    bench_reduce_op_dtype::<u8>(c, settings, ReduceOp::MinMax, "u8", UNSIGNED);
+    bench_reduce_op_dtype::<bf16>(c, settings, ReduceOp::MinMax, "bf16", FLOATS);
 }
 
 trait RunRowNorms: Clone + 'static {
@@ -332,15 +348,7 @@ impl RunRowNorms for f32 {
                 black_box(&output);
             })
         });
-        group.bench_function("numkong", |bench| {
-            bench.iter(|| {
-                for row in 0..batch_size {
-                    let row_data = &data[row * ndim..(row + 1) * ndim];
-                    output[row] = (f32::dot(row_data, row_data).unwrap() as f32).sqrt();
-                }
-                black_box(&output);
-            })
-        });
+        bench_row_norms_numkong(group, data, batch_size, ndim);
         f32::bench_ndarray(group, data, batch_size, ndim);
     }
 }
@@ -354,23 +362,16 @@ impl RunRowNorms for f64 {
                 black_box(&output);
             })
         });
-        group.bench_function("numkong", |bench| {
-            bench.iter(|| {
-                for row in 0..batch_size {
-                    let row_data = &data[row * ndim..(row + 1) * ndim];
-                    output[row] = f64::dot(row_data, row_data).unwrap().sqrt();
-                }
-                black_box(&output);
-            })
-        });
+        bench_row_norms_numkong(group, data, batch_size, ndim);
         f64::bench_ndarray(group, data, batch_size, ndim);
     }
 }
 
 fn bench_row_norms_mini<T>(group: &mut BenchmarkGroup<'_, WallTime>, data: &[T], batch_size: usize, ndim: usize)
 where
-    T: FloatLike + Dot + Clone + 'static,
-    <T as Dot>::Output: Into<f64>,
+    T: FloatLike + ReduceMoments + Clone + 'static,
+    T::SumOutput: Clone + Default + AddAssign,
+    T::SumSqOutput: Clone + Default + AddAssign + SumSqToF64,
 {
     let mut output = vec![0.0f32; batch_size];
     group.bench_function("baseline", |bench| {
@@ -389,14 +390,24 @@ where
             black_box(&output);
         })
     });
+    bench_row_norms_numkong(group, data, batch_size, ndim);
+}
+
+/// Times NumKong's `norm_axis_into` over the rows, into f64 norms, as `nk.norm(axis=1)` does.
+fn bench_row_norms_numkong<T>(group: &mut BenchmarkGroup<'_, WallTime>, data: &[T], batch_size: usize, ndim: usize)
+where
+    T: ReduceMoments + Clone + 'static,
+    T::SumOutput: Clone + Default + AddAssign,
+    T::SumSqOutput: Clone + Default + AddAssign + SumSqToF64,
+{
+    let matrix = Tensor::<T>::from_slice(data, &[batch_size, ndim]).expect("Failed to create the matrix");
+    let mut norms = Tensor::<f64>::zeros(&[batch_size]).expect("Failed to allocate the norms");
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
-            for row in 0..batch_size {
-                let s = &data[row * ndim..(row + 1) * ndim];
-                let dot_f64: f64 = T::dot(s, s).unwrap().into();
-                output[row] = (dot_f64 as f32).sqrt();
-            }
-            black_box(&output);
+            matrix
+                .norm_axis_into(1, false, &mut norms)
+                .expect("norm_axis_into failed");
+            black_box(&norms);
         })
     });
 }
@@ -413,7 +424,7 @@ impl RunRowNorms for f16 {
     }
 }
 
-fn bench_row_norms_dtype<T: RunRowNorms>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T) {
+fn bench_row_norms_dtype<T: RunRowNorms + NumberLike>(c: &mut Criterion, settings: &Settings, dtype: &str) {
     let name = format!("reduce/row_norms/{dtype}");
     if !settings.selects(&name) {
         return;
@@ -423,17 +434,18 @@ fn bench_row_norms_dtype<T: RunRowNorms>(c: &mut Criterion, settings: &Settings,
     let total_elements = batch_size * ndim;
     let mut group = c.benchmark_group(name);
     group.throughput(Throughput::Bytes((total_elements * std::mem::size_of::<T>()) as u64));
-    let data = vec![init; total_elements];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let data: Vec<T> = random_values(&mut rng, total_elements, FLOATS.0, FLOATS.1);
 
     T::bench_all(&mut group, &data, batch_size, ndim);
     group.finish();
 }
 
 pub fn bench_row_norms(c: &mut Criterion, settings: &Settings) {
-    bench_row_norms_dtype(c, settings, "f32", 1.0f32);
-    bench_row_norms_dtype(c, settings, "f64", 1.0f64);
-    bench_row_norms_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_row_norms_dtype(c, settings, "f16", f16::from_f32(1.0));
+    bench_row_norms_dtype::<f32>(c, settings, "f32");
+    bench_row_norms_dtype::<f64>(c, settings, "f64");
+    bench_row_norms_dtype::<bf16>(c, settings, "bf16");
+    bench_row_norms_dtype::<f16>(c, settings, "f16");
 }
 
 // endregion
@@ -446,9 +458,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn baseline_sum_correctness() {
+    fn baseline_moments_correctness() {
         let data = vec![1.0f32, 2.0, 3.0, 4.0];
-        assert!((baseline_sum(&data) - 10.0).abs() < 1e-6);
+        assert_eq!(baseline_moments(&data), (10.0, 30.0));
     }
 
     #[test]
@@ -473,11 +485,11 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("reduce");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
-    bench_sum(&mut criterion, &settings);
+    bench_moments(&mut criterion, &settings);
     bench_minmax(&mut criterion, &settings);
     bench_row_norms(&mut criterion, &settings);
     criterion.final_summary();

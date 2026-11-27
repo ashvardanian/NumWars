@@ -17,9 +17,16 @@ use std::ops::{Add, Mul};
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
-use numkong::{bf16, f16, Capabilities, EachFma, EachScale, EachSum};
+use ndarray::Zip;
+use numkong::{bf16, f16, Capabilities, EachFma, EachScale, EachSum, NumberLike};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
-use numwars::Settings;
+use numwars::{random_values, Settings};
+
+/// Input ranges matching the Python suite's `build_array`.
+const FLOATS: (f32, f32) = (-1.0, 1.0);
+const SIGNED: (f32, f32) = (-128.0, 127.0);
 
 // region: Operation Model
 
@@ -58,9 +65,10 @@ fn baseline_sum<T: Add<Output = T> + Copy>(a: &[T], b: &[T], out: &mut [T]) {
     }
 }
 
-fn baseline_scale<T: Mul<Output = T> + Copy>(a: &[T], alpha: T, out: &mut [T]) {
+/// outᵢ = α × aᵢ + β, the contract of NumKong's `each_scale`.
+fn baseline_scale<T: Add<Output = T> + Mul<Output = T> + Copy>(a: &[T], alpha: T, beta: T, out: &mut [T]) {
     for i in 0..a.len() {
-        out[i] = a[i] * alpha;
+        out[i] = alpha * a[i] + beta;
     }
 }
 
@@ -75,6 +83,34 @@ fn baseline_fma<T: Add<Output = T> + Mul<Output = T> + Copy>(
 ) {
     for i in 0..a.len() {
         out[i] = alpha * a[i] * b[i] + beta * c[i];
+    }
+}
+
+fn baseline_sum_i8(a: &[i8], b: &[i8], out: &mut [i8]) {
+    for i in 0..a.len() {
+        out[i] = a[i].saturating_add(b[i]);
+    }
+}
+
+/// The f32 arithmetic of `baseline_scale`, rounded and saturated into i8 like NumKong's kernel.
+fn baseline_scale_i8(a: &[i8], alpha: f32, beta: f32, out: &mut [i8]) {
+    for i in 0..a.len() {
+        // SAFETY: the clamp keeps the value inside i8, which lets the conversion vectorize
+        out[i] = unsafe {
+            (alpha * a[i] as f32 + beta)
+                .round_ties_even()
+                .clamp(-128.0, 127.0)
+                .to_int_unchecked()
+        };
+    }
+}
+
+/// The f32 arithmetic of `baseline_fma`, rounded and saturated into i8 like NumKong's kernel.
+fn baseline_fma_i8(a: &[i8], b: &[i8], c: &[i8], alpha: f32, beta: f32, out: &mut [i8]) {
+    for i in 0..a.len() {
+        let value = alpha * a[i] as f32 * b[i] as f32 + beta * c[i] as f32;
+        // SAFETY: the clamp keeps the value inside i8, which lets the conversion vectorize
+        out[i] = unsafe { value.round_ties_even().clamp(-128.0, 127.0).to_int_unchecked() };
     }
 }
 
@@ -98,7 +134,7 @@ impl RunBaseline for f32 {
             }),
             EachOp::Scale => group.bench_function("baseline", |bench| {
                 bench.iter(|| {
-                    baseline_scale(a, 2.5f32, &mut out);
+                    baseline_scale(a, 2.5f32, 0.5f32, &mut out);
                     black_box(&out);
                 })
             }),
@@ -124,7 +160,7 @@ impl RunBaseline for f64 {
             }),
             EachOp::Scale => group.bench_function("baseline", |bench| {
                 bench.iter(|| {
-                    baseline_scale(a, 2.5f64, &mut out);
+                    baseline_scale(a, 2.5f64, 0.5f64, &mut out);
                     black_box(&out);
                 })
             }),
@@ -144,19 +180,19 @@ impl RunBaseline for i8 {
         let _ = match op {
             EachOp::Sum => group.bench_function("baseline", |bench| {
                 bench.iter(|| {
-                    baseline_sum(a, b, &mut out);
+                    baseline_sum_i8(a, b, &mut out);
                     black_box(&out);
                 })
             }),
             EachOp::Scale => group.bench_function("baseline", |bench| {
                 bench.iter(|| {
-                    baseline_scale(a, 2i8, &mut out);
+                    baseline_scale_i8(a, 2.5, 0.5, &mut out);
                     black_box(&out);
                 })
             }),
             EachOp::Fma => group.bench_function("baseline", |bench| {
                 bench.iter(|| {
-                    baseline_fma(a, b, c, 2i8, 1i8, &mut out);
+                    baseline_fma_i8(a, b, c, 2.5, 0.5, &mut out);
                     black_box(&out);
                 })
             }),
@@ -245,11 +281,32 @@ impl RunNdarray for f32 {
         let a_nd = ndarray::Array1::from(a.to_vec());
         let b_nd = ndarray::Array1::from(b.to_vec());
         let c_nd = ndarray::Array1::from(c.to_vec());
+        let mut out = ndarray::Array1::<f32>::zeros(a.len());
         let _ = match op {
-            EachOp::Sum => group.bench_function("ndarray", |bench| bench.iter(|| black_box(&a_nd + &b_nd))),
-            EachOp::Scale => group.bench_function("ndarray", |bench| bench.iter(|| black_box(&a_nd * 2.5f32))),
+            EachOp::Sum => group.bench_function("ndarray", |bench| {
+                bench.iter(|| {
+                    Zip::from(&mut out)
+                        .and(&a_nd)
+                        .and(&b_nd)
+                        .for_each(|o, &a, &b| *o = a + b);
+                    black_box(&out);
+                })
+            }),
+            EachOp::Scale => group.bench_function("ndarray", |bench| {
+                bench.iter(|| {
+                    Zip::from(&mut out).and(&a_nd).for_each(|o, &a| *o = 2.5 * a + 0.5);
+                    black_box(&out);
+                })
+            }),
             EachOp::Fma => group.bench_function("ndarray", |bench| {
-                bench.iter(|| black_box(&a_nd * &b_nd * 2.5f32 + &c_nd * 0.5f32))
+                bench.iter(|| {
+                    Zip::from(&mut out)
+                        .and(&a_nd)
+                        .and(&b_nd)
+                        .and(&c_nd)
+                        .for_each(|o, &a, &b, &c| *o = 2.5 * a * b + 0.5 * c);
+                    black_box(&out);
+                })
             }),
         };
     }
@@ -260,11 +317,32 @@ impl RunNdarray for f64 {
         let a_nd = ndarray::Array1::from(a.to_vec());
         let b_nd = ndarray::Array1::from(b.to_vec());
         let c_nd = ndarray::Array1::from(c.to_vec());
+        let mut out = ndarray::Array1::<f64>::zeros(a.len());
         let _ = match op {
-            EachOp::Sum => group.bench_function("ndarray", |bench| bench.iter(|| black_box(&a_nd + &b_nd))),
-            EachOp::Scale => group.bench_function("ndarray", |bench| bench.iter(|| black_box(&a_nd * 2.5f64))),
+            EachOp::Sum => group.bench_function("ndarray", |bench| {
+                bench.iter(|| {
+                    Zip::from(&mut out)
+                        .and(&a_nd)
+                        .and(&b_nd)
+                        .for_each(|o, &a, &b| *o = a + b);
+                    black_box(&out);
+                })
+            }),
+            EachOp::Scale => group.bench_function("ndarray", |bench| {
+                bench.iter(|| {
+                    Zip::from(&mut out).and(&a_nd).for_each(|o, &a| *o = 2.5 * a + 0.5);
+                    black_box(&out);
+                })
+            }),
             EachOp::Fma => group.bench_function("ndarray", |bench| {
-                bench.iter(|| black_box(&a_nd * &b_nd * 2.5f64 + &c_nd * 0.5f64))
+                bench.iter(|| {
+                    Zip::from(&mut out)
+                        .and(&a_nd)
+                        .and(&b_nd)
+                        .and(&c_nd)
+                        .for_each(|o, &a, &b, &c| *o = 2.5 * a * b + 0.5 * c);
+                    black_box(&out);
+                })
             }),
         };
     }
@@ -283,11 +361,26 @@ impl RunNalgebra for f32 {
         let a_na = nalgebra::DVector::from_column_slice(a);
         let b_na = nalgebra::DVector::from_column_slice(b);
         let c_na = nalgebra::DVector::from_column_slice(c);
+        let mut out = nalgebra::DVector::<f32>::zeros(a.len());
         let _ = match op {
-            EachOp::Sum => group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a_na + &b_na))),
-            EachOp::Scale => group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a_na * 2.5f32))),
+            EachOp::Sum => group.bench_function("nalgebra", |bench| {
+                bench.iter(|| {
+                    a_na.add_to(&b_na, &mut out);
+                    black_box(&out);
+                })
+            }),
+            EachOp::Scale => group.bench_function("nalgebra", |bench| {
+                bench.iter(|| {
+                    out.zip_apply(&a_na, |o, a| *o = 2.5 * a + 0.5);
+                    black_box(&out);
+                })
+            }),
             EachOp::Fma => group.bench_function("nalgebra", |bench| {
-                bench.iter(|| black_box(a_na.component_mul(&b_na) * 2.5f32 + &c_na * 0.5f32))
+                bench.iter(|| {
+                    out.copy_from(&c_na);
+                    out.cmpy(2.5, &a_na, &b_na, 0.5);
+                    black_box(&out);
+                })
             }),
         };
     }
@@ -298,11 +391,26 @@ impl RunNalgebra for f64 {
         let a_na = nalgebra::DVector::from_column_slice(a);
         let b_na = nalgebra::DVector::from_column_slice(b);
         let c_na = nalgebra::DVector::from_column_slice(c);
+        let mut out = nalgebra::DVector::<f64>::zeros(a.len());
         let _ = match op {
-            EachOp::Sum => group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a_na + &b_na))),
-            EachOp::Scale => group.bench_function("nalgebra", |bench| bench.iter(|| black_box(&a_na * 2.5f64))),
+            EachOp::Sum => group.bench_function("nalgebra", |bench| {
+                bench.iter(|| {
+                    a_na.add_to(&b_na, &mut out);
+                    black_box(&out);
+                })
+            }),
+            EachOp::Scale => group.bench_function("nalgebra", |bench| {
+                bench.iter(|| {
+                    out.zip_apply(&a_na, |o, a| *o = 2.5 * a + 0.5);
+                    black_box(&out);
+                })
+            }),
             EachOp::Fma => group.bench_function("nalgebra", |bench| {
-                bench.iter(|| black_box(a_na.component_mul(&b_na) * 2.5f64 + &c_na * 0.5f64))
+                bench.iter(|| {
+                    out.copy_from(&c_na);
+                    out.cmpy(2.5, &a_na, &b_na, 0.5);
+                    black_box(&out);
+                })
             }),
         };
     }
@@ -316,9 +424,9 @@ impl RunNalgebra for i8 {}
 
 // region: Generic Helpers
 
-fn bench_each_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: EachOp, dtype: &str, init: T)
+fn bench_each_op_dtype<T>(c: &mut Criterion, settings: &Settings, op: EachOp, dtype: &str, range: (f32, f32))
 where
-    T: Clone + RunBaseline + RunNumKong + RunNdarray + RunNalgebra + 'static,
+    T: NumberLike + RunBaseline + RunNumKong + RunNdarray + RunNalgebra + 'static,
 {
     let name = format!("each/{}/{}", op.slug(), dtype);
     if !settings.selects(&name) {
@@ -331,9 +439,10 @@ where
         (op.input_count() * size * std::mem::size_of::<T>()) as u64,
     ));
 
-    let a = vec![init.clone(); size];
-    let b = vec![init.clone(); size];
-    let c_data = vec![init; size];
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let a: Vec<T> = random_values(&mut rng, size, range.0, range.1);
+    let b: Vec<T> = random_values(&mut rng, size, range.0, range.1);
+    let c_data: Vec<T> = random_values(&mut rng, size, range.0, range.1);
 
     <T as RunNumKong>::run(op, &mut group, &a, &b, &c_data);
     <T as RunBaseline>::run(op, &mut group, &a, &b, &c_data);
@@ -348,27 +457,27 @@ where
 // region: Entry Points
 
 pub fn bench_sum(c: &mut Criterion, settings: &Settings) {
-    bench_each_op_dtype(c, settings, EachOp::Sum, "f32", 1.0f32);
-    bench_each_op_dtype(c, settings, EachOp::Sum, "f64", 1.0f64);
-    bench_each_op_dtype(c, settings, EachOp::Sum, "f16", f16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Sum, "bf16", bf16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Sum, "i8", 1i8);
+    bench_each_op_dtype::<f32>(c, settings, EachOp::Sum, "f32", FLOATS);
+    bench_each_op_dtype::<f64>(c, settings, EachOp::Sum, "f64", FLOATS);
+    bench_each_op_dtype::<f16>(c, settings, EachOp::Sum, "f16", FLOATS);
+    bench_each_op_dtype::<bf16>(c, settings, EachOp::Sum, "bf16", FLOATS);
+    bench_each_op_dtype::<i8>(c, settings, EachOp::Sum, "i8", SIGNED);
 }
 
 pub fn bench_scale(c: &mut Criterion, settings: &Settings) {
-    bench_each_op_dtype(c, settings, EachOp::Scale, "f32", 1.0f32);
-    bench_each_op_dtype(c, settings, EachOp::Scale, "f64", 1.0f64);
-    bench_each_op_dtype(c, settings, EachOp::Scale, "f16", f16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Scale, "bf16", bf16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Scale, "i8", 1i8);
+    bench_each_op_dtype::<f32>(c, settings, EachOp::Scale, "f32", FLOATS);
+    bench_each_op_dtype::<f64>(c, settings, EachOp::Scale, "f64", FLOATS);
+    bench_each_op_dtype::<f16>(c, settings, EachOp::Scale, "f16", FLOATS);
+    bench_each_op_dtype::<bf16>(c, settings, EachOp::Scale, "bf16", FLOATS);
+    bench_each_op_dtype::<i8>(c, settings, EachOp::Scale, "i8", SIGNED);
 }
 
 pub fn bench_fma(c: &mut Criterion, settings: &Settings) {
-    bench_each_op_dtype(c, settings, EachOp::Fma, "f32", 1.0f32);
-    bench_each_op_dtype(c, settings, EachOp::Fma, "f64", 1.0f64);
-    bench_each_op_dtype(c, settings, EachOp::Fma, "f16", f16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Fma, "bf16", bf16::from_f32(1.0));
-    bench_each_op_dtype(c, settings, EachOp::Fma, "i8", 1i8);
+    bench_each_op_dtype::<f32>(c, settings, EachOp::Fma, "f32", FLOATS);
+    bench_each_op_dtype::<f64>(c, settings, EachOp::Fma, "f64", FLOATS);
+    bench_each_op_dtype::<f16>(c, settings, EachOp::Fma, "f16", FLOATS);
+    bench_each_op_dtype::<bf16>(c, settings, EachOp::Fma, "bf16", FLOATS);
+    bench_each_op_dtype::<i8>(c, settings, EachOp::Fma, "i8", SIGNED);
 }
 
 // endregion
@@ -393,8 +502,8 @@ mod tests {
     fn scale_baseline_correctness() {
         let a = vec![1.0f32, 2.0, 3.0];
         let mut out = vec![0.0f32; 3];
-        baseline_scale(&a, 2.0f32, &mut out);
-        assert_eq!(out, vec![2.0, 4.0, 6.0]);
+        baseline_scale(&a, 2.0f32, 0.5f32, &mut out);
+        assert_eq!(out, vec![2.5, 4.5, 6.5]);
     }
 
     #[test]
@@ -412,8 +521,8 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("each");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
     bench_sum(&mut criterion, &settings);

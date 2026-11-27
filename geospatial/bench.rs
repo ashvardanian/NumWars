@@ -164,11 +164,22 @@ impl BaselineSqEuclidean3D for i32 {
     }
 }
 
+/// Compensated like NumKong's f64 kernel: each square's rounding error from a fused multiply-add,
+/// each addition's from TwoSum, both summed into a correction added at the end.
 impl BaselineSqEuclidean3D for f64 {
     type Wide = f64;
     fn baseline_sqeuclidean3d(a: [f64; 3], b: [f64; 3]) -> f64 {
-        let square = |axis: usize| (a[axis] - b[axis]).powi(2);
-        square(0) + square(1) + square(2)
+        let (mut sum, mut compensation) = (0.0f64, 0.0f64);
+        for axis in 0..3 {
+            let difference = a[axis] - b[axis];
+            let square = difference * difference;
+            let square_error = difference.mul_add(difference, -square);
+            let total = sum + square;
+            let carried = total - sum;
+            compensation += (sum - (total - carried)) + (square - carried) + square_error;
+            sum = total;
+        }
+        sum + compensation
     }
 }
 
@@ -449,7 +460,7 @@ mod tests {
 
     #[test]
     fn sqeuclideans3d_ndarray_matches_numkong() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let mut rng = StdRng::seed_from_u64(42);
         let rows = generate_random_points(&mut rng, 5, 637_100_000i32);
         let columns = generate_random_points(&mut rng, 3, 637_100_000i32);
@@ -469,8 +480,8 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("geospatial");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
     bench_haversines(&mut criterion, &settings);

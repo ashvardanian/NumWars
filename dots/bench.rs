@@ -14,11 +14,12 @@
 //! only the n(n+1)/2 pairs of one triangle, so a full product earns no credit for the mirrored
 //! half.
 //!
-//! A `cuda` build adds GEMM and SYRK groups for each GPU in NUMWARS_DEVICES, named like
-//! `dots/bf16/16384x16384x16384<cuda:0>`, for every dtype NumKong has CUDA kernels for. Their
-//! operands are random and live in unified memory, every round synchronizes the stream, and the
-//! first round is checked against NumKong's CPU kernel on the leading rows. The rival is cuBLASLt
-//! for the dtypes it multiplies, with cuBLAS's own SYRK for f32 and f64.
+//! A `cuda`, `rocm` or `metal` build adds GEMM and SYRK groups for each GPU in NUMWARS_DEVICES,
+//! named like `dots/bf16/16384x16384x16384<cuda:0>`, for every dtype NumKong has kernels for on
+//! that GPU. Their operands are random and live in unified memory, every round synchronizes the
+//! stream, and the first round is checked against NumKong's CPU kernel on the leading rows. The
+//! rival is the vendor's GEMM for the dtypes it multiplies: cuBLASLt, with cuBLAS's own SYRK for
+//! f32 and f64, hipBLASLt, or Metal Performance Shaders.
 //!
 //! Run with:
 //! ```bash
@@ -42,18 +43,22 @@ use std::hint::black_box;
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
-#[cfg(feature = "cuda")]
-use cudarc::cublas::{result as cublas, sys as cublas_sys};
 use faer::linalg::matmul::triangular::BlockStructure;
 use numkong::prelude::*;
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 use numkong::UnifiedAllocator;
 use numkong::{
     bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2, Capabilities, Dots, StorageElement, SymmetricDotsOps,
 };
 
 #[cfg(feature = "cuda")]
-use numwars::{gpu_check, gpu_devices, CublasLtGemm, CublasLtLayout, GpuDevice, GpuMetric, GpuScalar};
+use numwars::devices::cuda;
+#[cfg(feature = "metal")]
+use numwars::devices::metal;
+#[cfg(feature = "rocm")]
+use numwars::devices::rocm;
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numwars::{gpu_check, gpu_devices, GpuDevice, GpuMetric, GpuScalar, Vendor, GPU_TOLERANCE};
 use numwars::{pack_dots_matrix, propagate_thread_count, try_spawn_pool, Settings};
 
 /// Resolve the parallelism setting for faer from the thread count.
@@ -476,83 +481,12 @@ fn bench_dots(c: &mut Criterion, settings: &Settings) {
 // region: GPU Rows
 
 /// Leading rows of a GPU result its first round is checked on.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const CHECKED_ROWS: usize = 16;
-
-/// Relative error a GPU row may show against the CPU, which sums the depth in another order.
-#[cfg(feature = "cuda")]
-const GPU_TOLERANCE: f64 = 1e-3;
-
-/// cuBLAS's own SYRK over row-major `[count, depth]` vectors, whose lower column-major triangle
-/// is the upper row-major one.
-#[cfg(feature = "cuda")]
-type CublasSyrk<Scalar> = unsafe fn(
-    cublas_sys::cublasHandle_t,
-    *const Scalar,
-    *mut <Scalar as GpuScalar>::Product,
-    usize,
-    usize,
-) -> cublas_sys::cublasStatus_t;
-
-#[cfg(feature = "cuda")]
-unsafe fn cublas_ssyrk(
-    handle: cublas_sys::cublasHandle_t,
-    vectors: *const f32,
-    gram: *mut f32,
-    count: usize,
-    depth: usize,
-) -> cublas_sys::cublasStatus_t {
-    use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
-
-    let (count, depth) = (count as i64, depth as i64);
-    unsafe {
-        cublas_sys::cublasSsyrk_v2_64(
-            handle,
-            CUBLAS_FILL_MODE_LOWER,
-            CUBLAS_OP_T,
-            count,
-            depth,
-            &1.0,
-            vectors,
-            depth,
-            &0.0,
-            gram,
-            count,
-        )
-    }
-}
-
-#[cfg(feature = "cuda")]
-unsafe fn cublas_dsyrk(
-    handle: cublas_sys::cublasHandle_t,
-    vectors: *const f64,
-    gram: *mut f64,
-    count: usize,
-    depth: usize,
-) -> cublas_sys::cublasStatus_t {
-    use cublas_sys::{cublasFillMode_t::CUBLAS_FILL_MODE_LOWER, cublasOperation_t::CUBLAS_OP_T};
-
-    let (count, depth) = (count as i64, depth as i64);
-    unsafe {
-        cublas_sys::cublasDsyrk_v2_64(
-            handle,
-            CUBLAS_FILL_MODE_LOWER,
-            CUBLAS_OP_T,
-            count,
-            depth,
-            &1.0,
-            vectors,
-            depth,
-            &0.0,
-            gram,
-            count,
-        )
-    }
-}
 
 /// NumKong's CPU result for the leading rows of `a` against every row of `b`, the reference each
 /// GPU row's first round must match.
-#[cfg(feature = "cuda")]
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn cpu_leading_rows<T: GpuScalar>(
     a: &Tensor<T, UnifiedAllocator>,
     b: &Tensor<T, UnifiedAllocator>,
@@ -564,98 +498,10 @@ fn cpu_leading_rows<T: GpuScalar>(
     leading.dots_packed(&packed).expect("CPU dots failed")
 }
 
-/// Adds the cuBLASLt product `a × bᵀ` to `group` as `cublaslt`, once its first round matches
-/// `expected`, the full product of a SYRK group included.
-#[cfg(feature = "cuda")]
-fn bench_cublaslt<T: GpuScalar>(
-    group: &mut BenchmarkGroup<'_, WallTime>,
-    name: &str,
-    device: &GpuDevice,
-    a: &Tensor<T, UnifiedAllocator>,
-    b: &Tensor<T, UnifiedAllocator>,
-    expected: &[T::Accumulator],
-    upper_only: bool,
-) {
-    let Some(types) = T::CUBLASLT else {
-        return;
-    };
-    let (rows, columns, depth) = (a.shape()[0], b.shape()[0], a.shape()[1]);
-    let gemm = match CublasLtGemm::new(device, types, CublasLtLayout::new(rows, columns, depth)) {
-        Ok(gemm) => gemm,
-        Err(error) => return println!("{name}/cublaslt is unavailable: {error}"),
-    };
-    let mut product =
-        Tensor::<T::Product, _>::zeros_in(&[rows, columns], device.allocator()).expect("Failed to allocate");
-    let launch = |product: &mut Tensor<T::Product, UnifiedAllocator>| {
-        gemm.launch(a, b, product);
-        device.synchronize();
-    };
-    launch(&mut product);
-    match gpu_check(
-        &format!("{name}/cublaslt"),
-        product.as_slice(),
-        expected,
-        columns,
-        upper_only,
-        GPU_TOLERANCE,
-    ) {
-        Ok(()) => {
-            group.bench_function("cublaslt", |bench| bench.iter(|| launch(&mut product)));
-        }
-        Err(error) => println!("Skipping a rival that {error}"),
-    }
-}
-
-/// Adds cuBLAS's own SYRK of `vectors` to `group` as `cublas`, once its first round matches `expected`.
-#[cfg(feature = "cuda")]
-fn bench_cublas_syrk<T: GpuScalar>(
-    group: &mut BenchmarkGroup<'_, WallTime>,
-    name: &str,
-    device: &GpuDevice,
-    vectors: &Tensor<T, UnifiedAllocator>,
-    expected: &[T::Accumulator],
-    syrk: CublasSyrk<T>,
-) {
-    let (count, depth) = (vectors.shape()[0], vectors.shape()[1]);
-    let handle = cublas::create_handle().expect("Failed to create a cuBLAS handle");
-    unsafe { cublas::set_stream(handle, device.stream.as_raw().cast()) }.expect("Failed to set the cuBLAS stream");
-    let mut gram = Tensor::<T::Product, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
-    let launch = |gram: &mut Tensor<T::Product, UnifiedAllocator>| {
-        let status = unsafe { syrk(handle, vectors.as_ptr(), gram.as_mut_ptr(), count, depth) };
-        assert_eq!(
-            status,
-            cublas_sys::cublasStatus_t::CUBLAS_STATUS_SUCCESS,
-            "cuBLAS SYRK failed"
-        );
-        device.synchronize();
-    };
-    launch(&mut gram);
-    match gpu_check(
-        &format!("{name}/cublas"),
-        gram.as_slice(),
-        expected,
-        count,
-        true,
-        GPU_TOLERANCE,
-    ) {
-        Ok(()) => {
-            group.bench_function("cublas", |bench| bench.iter(|| launch(&mut gram)));
-        }
-        Err(error) => println!("Skipping a rival that {error}"),
-    }
-    unsafe { cublas::destroy_handle(handle) }.expect("Failed to destroy the cuBLAS handle");
-}
-
 /// GEMM and SYRK groups of `T` on each GPU, over random operands in unified memory, each round
 /// synchronized and each first round checked against NumKong's CPU kernel.
-#[cfg(feature = "cuda")]
-fn bench_dtype_gpu<T: GpuScalar>(
-    c: &mut Criterion,
-    settings: &Settings,
-    devices: &[GpuDevice],
-    dtype: &str,
-    syrk: Option<CublasSyrk<T>>,
-) {
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn bench_dtype_gpu<T: GpuScalar>(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice], dtype: &str) {
     let (m, n, k) = (settings.dims_height, settings.dims_width, settings.dims_depth);
     let seed = u64::from(settings.seed);
     for device in devices {
@@ -666,13 +512,13 @@ fn bench_dtype_gpu<T: GpuScalar>(
             let mut product =
                 Tensor::<T::Accumulator, _>::zeros_in(&[m, n], device.allocator()).expect("Failed to allocate C");
             let Some(packed) = device.pack(&b) else {
-                println!("{name} is unavailable: NumKong has no CUDA kernel for {dtype}");
+                println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             };
             let launch = |product: &mut Tensor<T::Accumulator, UnifiedAllocator>| {
                 device
                     .packed(GpuMetric::Dots, &a, &packed, product)
-                    .expect("No packed CUDA kernel");
+                    .expect("No packed GPU kernel");
                 device.synchronize();
             };
             launch(&mut product);
@@ -682,7 +528,16 @@ fn bench_dtype_gpu<T: GpuScalar>(
             let mut group = c.benchmark_group(&name);
             group.throughput(Throughput::Elements(2 * m as u64 * n as u64 * k as u64));
             group.bench_function("numkong", |bench| bench.iter(|| launch(&mut product)));
-            bench_cublaslt(&mut group, &name, device, &a, &b, expected.as_slice(), false);
+            match device.vendor {
+                #[cfg(feature = "cuda")]
+                Vendor::Cuda => cuda::bench_cublaslt(&mut group, &name, device, &a, &b, expected.as_slice(), false),
+                #[cfg(feature = "rocm")]
+                Vendor::Rocm => rocm::bench_hipblaslt(&mut group, &name, device, &a, &b, expected.as_slice(), false),
+                #[cfg(feature = "metal")]
+                Vendor::Metal => metal::bench_mps(&mut group, &name, device, &a, &b, expected.as_slice(), false),
+                #[allow(unreachable_patterns)]
+                _ => unreachable!("devices open only for the vendors this build compiled"),
+            }
             group.finish();
         }
 
@@ -692,7 +547,7 @@ fn bench_dtype_gpu<T: GpuScalar>(
             let mut gram =
                 Tensor::<T::Accumulator, _>::zeros_in(&[m, m], device.allocator()).expect("Failed to allocate C");
             if device.symmetric(GpuMetric::Dots, &a, &mut gram).is_none() {
-                println!("{name} is unavailable: NumKong has no CUDA kernel for {dtype}");
+                println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             }
             device.synchronize();
@@ -708,31 +563,37 @@ fn bench_dtype_gpu<T: GpuScalar>(
                     device.synchronize();
                 })
             });
-            match syrk {
-                Some(syrk) => bench_cublas_syrk(&mut group, &name, device, &a, expected.as_slice(), syrk),
-                None => bench_cublaslt(&mut group, &name, device, &a, &a, expected.as_slice(), true),
+            match device.vendor {
+                #[cfg(feature = "cuda")]
+                Vendor::Cuda => cuda::bench_cublas_syrk(&mut group, &name, device, &a, expected.as_slice()),
+                #[cfg(feature = "rocm")]
+                Vendor::Rocm => rocm::bench_hipblaslt(&mut group, &name, device, &a, &a, expected.as_slice(), true),
+                #[cfg(feature = "metal")]
+                Vendor::Metal => metal::bench_mps(&mut group, &name, device, &a, &a, expected.as_slice(), true),
+                #[allow(unreachable_patterns)]
+                _ => unreachable!("devices open only for the vendors this build compiled"),
             }
             group.finish();
         }
     }
 }
 
-/// Every dtype NumKong's CUDA kernels take, on each GPU.
-#[cfg(feature = "cuda")]
+/// Every dtype NumKong's GPU kernels take, on each GPU.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_dots_gpu(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice]) {
-    bench_dtype_gpu::<f32>(c, settings, devices, "f32", Some(cublas_ssyrk));
-    bench_dtype_gpu::<f64>(c, settings, devices, "f64", Some(cublas_dsyrk));
-    bench_dtype_gpu::<i8>(c, settings, devices, "i8", None);
-    bench_dtype_gpu::<u8>(c, settings, devices, "u8", None);
-    bench_dtype_gpu::<bf16>(c, settings, devices, "bf16", None);
-    bench_dtype_gpu::<f16>(c, settings, devices, "f16", None);
-    bench_dtype_gpu::<e4m3>(c, settings, devices, "e4m3", None);
-    bench_dtype_gpu::<e5m2>(c, settings, devices, "e5m2", None);
-    bench_dtype_gpu::<e2m3>(c, settings, devices, "e2m3", None);
-    bench_dtype_gpu::<e3m2>(c, settings, devices, "e3m2", None);
-    bench_dtype_gpu::<e2m1x2>(c, settings, devices, "e2m1", None);
-    bench_dtype_gpu::<i4x2>(c, settings, devices, "i4", None);
-    bench_dtype_gpu::<u4x2>(c, settings, devices, "u4", None);
+    bench_dtype_gpu::<f32>(c, settings, devices, "f32");
+    bench_dtype_gpu::<f64>(c, settings, devices, "f64");
+    bench_dtype_gpu::<i8>(c, settings, devices, "i8");
+    bench_dtype_gpu::<u8>(c, settings, devices, "u8");
+    bench_dtype_gpu::<bf16>(c, settings, devices, "bf16");
+    bench_dtype_gpu::<f16>(c, settings, devices, "f16");
+    bench_dtype_gpu::<e4m3>(c, settings, devices, "e4m3");
+    bench_dtype_gpu::<e5m2>(c, settings, devices, "e5m2");
+    bench_dtype_gpu::<e2m3>(c, settings, devices, "e2m3");
+    bench_dtype_gpu::<e3m2>(c, settings, devices, "e3m2");
+    bench_dtype_gpu::<e2m1x2>(c, settings, devices, "e2m1");
+    bench_dtype_gpu::<i4x2>(c, settings, devices, "i4");
+    bench_dtype_gpu::<u4x2>(c, settings, devices, "u4");
 }
 
 // endregion
@@ -746,7 +607,7 @@ mod tests {
 
     #[test]
     fn dots_symmetric_rows_match_serial_oracle() {
-        Capabilities::cpu_enabled().configure_thread().unwrap();
+        Capabilities::enabled_cpu().configure_thread_cpu().unwrap();
         let (n, k) = (5, 16);
         // Small integers keep every product and sum exact in f32
         let vectors: Vec<f32> = (0..n * k).map(|index| (index * 7 % 11) as f32 - 5.0).collect();
@@ -787,15 +648,15 @@ mod tests {
 
 fn main() {
     let settings = Settings::read("dots");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     propagate_thread_count(settings.threads);
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     let devices = gpu_devices(&settings);
     let mut criterion = numwars::configure_criterion(&settings);
     bench_dots(&mut criterion, &settings);
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
     bench_dots_gpu(&mut criterion, &settings, &devices);
     criterion.final_summary();
 }

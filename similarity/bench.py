@@ -98,9 +98,9 @@ def benchmark_numkong_pairwise(
     if count == 1:
         matrices = [m.flatten() for m in matrices]
 
-    # Warm up to discover output dtype
-    sample = _nk_pairwise(metric, matrices[0], matrices[1], dtype_str)
-    out_dtype = normalize_dtype_name(getattr(sample, "dtype", "f32"))
+    # A batch of one returns a Tensor, which carries the output dtype that a scalar result hides
+    sample = _nk_pairwise(metric, matrices[0].reshape(-1, ndim)[:1], matrices[1].reshape(-1, ndim)[:1], dtype_str)
+    out_dtype = normalize_dtype_name(sample.dtype)
 
     def run():
         for i in range(1, NUM_MATRIX_PAIRS_):

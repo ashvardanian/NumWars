@@ -100,18 +100,19 @@ def timed_result(
 def benchmark_numkong(operation: str, elements: int, dtype_str: str, settings: Settings) -> BenchmarkResult:
     rng = np.random.default_rng(settings.seed)
     a, b, c = (build_array(elements, dtype_str, rng) for _ in range(3))
+    out = np.empty_like(a)
     if dtype_str == "bf16":
         # NumPy has no bfloat16, so NumKong is told what the buffers hold
         funcs = {
-            "add": lambda: nk.add(a, b, a_dtype="bfloat16", b_dtype="bfloat16", out_dtype="bfloat16"),
-            "scale": lambda: nk.scale(a, "bfloat16", alpha=2.5, beta=0.5),
-            "fma": lambda: nk.fma(a, b, c, "bfloat16", alpha=2.5, beta=0.5),
+            "add": lambda: nk.add(a, b, out=out, a_dtype="bfloat16", b_dtype="bfloat16", out_dtype="bfloat16"),
+            "scale": lambda: nk.scale(a, "bfloat16", alpha=2.5, beta=0.5, out=out),
+            "fma": lambda: nk.fma(a, b, c, "bfloat16", alpha=2.5, beta=0.5, out=out),
         }
     else:
         funcs = {
-            "add": lambda: nk.add(a, b),
-            "scale": lambda: nk.scale(a, alpha=2.5, beta=0.5),
-            "fma": lambda: nk.fma(a, b, c, alpha=2.5, beta=0.5),
+            "add": lambda: nk.add(a, b, out=out),
+            "scale": lambda: nk.scale(a, alpha=2.5, beta=0.5, out=out),
+            "fma": lambda: nk.fma(a, b, c, alpha=2.5, beta=0.5, out=out),
         }
     return timed_result("NumKong", operation, dtype_str, elements, funcs[operation], settings)
 

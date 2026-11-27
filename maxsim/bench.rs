@@ -22,9 +22,11 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput};
 use ndarray::Array2;
 use numkong::prelude::*;
-use numkong::{bf16, f16, Capabilities, MaxSim, MaxSimPackedMatrix};
+use numkong::{bf16, f16, Capabilities, MaxSim, MaxSimPackedMatrix, NumberLike};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 
-use numwars::Settings;
+use numwars::{random_values, Settings};
 
 // region: Per-Library Run Traits
 
@@ -117,9 +119,9 @@ impl RunNdarray for bf16 {}
 
 // region: Generic Helpers
 
-fn bench_maxsim_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str, init: T)
+fn bench_maxsim_dtype<T>(c: &mut Criterion, settings: &Settings, dtype: &str)
 where
-    T: Clone + RunNumKong + RunNdarray + 'static,
+    T: NumberLike + RunNumKong + RunNdarray + 'static,
 {
     let name = format!("maxsim/{dtype}");
     if !settings.selects(&name) {
@@ -129,10 +131,11 @@ where
     let (query_count, document_count, dimension) = (settings.dims_height, settings.dims_width, settings.dims_depth);
 
     let mut group = c.benchmark_group(name);
-    let query_vectors = vec![init.clone(); query_count * dimension];
-    let document_vectors = vec![init; document_count * dimension];
-    group.throughput(Throughput::Bytes(
-        ((query_count + document_count) * dimension * std::mem::size_of::<T>()) as u64,
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let query_vectors: Vec<T> = random_values(&mut rng, query_count * dimension, -1.0, 1.0);
+    let document_vectors: Vec<T> = random_values(&mut rng, document_count * dimension, -1.0, 1.0);
+    group.throughput(Throughput::Elements(
+        (2 * query_count * document_count * dimension) as u64,
     ));
 
     <T as RunNumKong>::run(
@@ -161,9 +164,9 @@ where
 
 /// Benchmark MaxSim scoring.
 pub fn bench_maxsim(c: &mut Criterion, settings: &Settings) {
-    bench_maxsim_dtype(c, settings, "f32", 1.0f32);
-    bench_maxsim_dtype(c, settings, "bf16", bf16::from_f32(1.0));
-    bench_maxsim_dtype(c, settings, "f16", f16::from_f32(1.0));
+    bench_maxsim_dtype::<f32>(c, settings, "f32");
+    bench_maxsim_dtype::<bf16>(c, settings, "bf16");
+    bench_maxsim_dtype::<f16>(c, settings, "f16");
 }
 
 // endregion
@@ -172,8 +175,8 @@ pub fn bench_maxsim(c: &mut Criterion, settings: &Settings) {
 
 fn main() {
     let settings = Settings::read("maxsim");
-    Capabilities::cpu_enabled()
-        .configure_thread()
+    Capabilities::enabled_cpu()
+        .configure_thread_cpu()
         .expect("Failed to configure the thread");
     let mut criterion = numwars::configure_criterion(&settings);
     bench_maxsim(&mut criterion, &settings);
