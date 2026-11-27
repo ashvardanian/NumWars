@@ -66,6 +66,12 @@ if [ -n "$py_files" ]; then
     fi
 fi
 
+# Keeps timed bodies to the call under test and its device synchronize; see .githooks/timed_bodies.py.
+bench_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^|/)(bench\.(rs|py)|devices/.*\.(rs|py)|numwars\.(rs|py))$')
+if [ -n "$bench_files" ]; then
+    python3 -I .githooks/timed_bodies.py $bench_files || status=1
+fi
+
 if git diff --cached --name-only --diff-filter=ACM | grep -qE '\.rs$'; then
     if ! cargo fmt --all -- --check; then
         echo

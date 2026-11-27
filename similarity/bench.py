@@ -222,12 +222,7 @@ def benchmark_numpy_dot_pairwise(ndim: int, count: int, dtype_str: str, settings
     if count == 1:
         matrices = [m.flatten() for m in matrices]
 
-    if count == 1:
-        call_fn = np.dot
-    else:
-
-        def call_fn(a, b):
-            np.sum(a * b, axis=1)
+    call_fn = np.dot
 
     def run():
         for i in range(1, NUM_MATRIX_PAIRS_):

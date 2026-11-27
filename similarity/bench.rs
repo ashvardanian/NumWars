@@ -712,24 +712,32 @@ impl RunNalgebraEuclidean for f32 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
         let a = nalgebra::DVector::<f32>::from_column_slice(a);
         let b = nalgebra::DVector::<f32>::from_column_slice(b);
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm())));
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| black_box((&a - &b).norm())) // timed: nalgebra allocates the difference
+        });
     }
     fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f32], b: &[f32]) {
         let a = nalgebra::DVector::<f32>::from_column_slice(a);
         let b = nalgebra::DVector::<f32>::from_column_slice(b);
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm_squared())));
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| black_box((&a - &b).norm_squared())) // timed: nalgebra allocates the difference
+        });
     }
 }
 impl RunNalgebraEuclidean for f64 {
     fn run(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
         let a = nalgebra::DVector::<f64>::from_column_slice(a);
         let b = nalgebra::DVector::<f64>::from_column_slice(b);
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm())));
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| black_box((&a - &b).norm())) // timed: nalgebra allocates the difference
+        });
     }
     fn run_squared(group: &mut BenchmarkGroup<'_, WallTime>, a: &[f64], b: &[f64]) {
         let a = nalgebra::DVector::<f64>::from_column_slice(a);
         let b = nalgebra::DVector::<f64>::from_column_slice(b);
-        group.bench_function("nalgebra", |bench| bench.iter(|| black_box((&a - &b).norm_squared())));
+        group.bench_function("nalgebra", |bench| {
+            bench.iter(|| black_box((&a - &b).norm_squared())) // timed: nalgebra allocates the difference
+        });
     }
 }
 impl RunNalgebraEuclidean for i8 {}
@@ -751,7 +759,7 @@ impl RunNdarrayEuclidean for f32 {
         let b = ndarray::Array1::<f32>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let diff = &a - &b;
+                let diff = &a - &b; // timed: ndarray allocates the difference
                 black_box(diff.dot(&diff).sqrt())
             })
         });
@@ -761,7 +769,7 @@ impl RunNdarrayEuclidean for f32 {
         let b = ndarray::Array1::<f32>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let diff = &a - &b;
+                let diff = &a - &b; // timed: ndarray allocates the difference
                 black_box(diff.dot(&diff))
             })
         });
@@ -773,7 +781,7 @@ impl RunNdarrayEuclidean for f64 {
         let b = ndarray::Array1::<f64>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let diff = &a - &b;
+                let diff = &a - &b; // timed: ndarray allocates the difference
                 black_box(diff.dot(&diff).sqrt())
             })
         });
@@ -783,7 +791,7 @@ impl RunNdarrayEuclidean for f64 {
         let b = ndarray::Array1::<f64>::from(b.to_vec());
         group.bench_function("ndarray", |bench| {
             bench.iter(|| {
-                let diff = &a - &b;
+                let diff = &a - &b; // timed: ndarray allocates the difference
                 black_box(diff.dot(&diff))
             })
         });
