@@ -811,7 +811,7 @@ wheels = [
 [[package]]
 name = "numkong"
 version = "8.0.0rc1"
-source = { git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023#d8df8d51b2f6250b8f3f1b8c9999884067050023" }
+source = { git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e#6d5a08451e01d4b3091fe2f4c1731d216be3271e" }
 
 [[package]]
 name = "numpy"
@@ -1004,18 +1004,18 @@ requires-dist = [
     { name = "ml-dtypes", marker = "extra == 'rocm'", specifier = ">=0.7.0" },
     { name = "ml-dtypes", marker = "extra == 'similarity'", specifier = ">=0.7.0" },
     { name = "mlx", marker = "extra == 'metal'", specifier = ">=0.32" },
-    { name = "numkong", marker = "extra == 'attention'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'cuda'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'dots'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'each'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'geospatial'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'maxsim'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'metal'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'reduce'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'rocm'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'shapes'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'similarities'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
-    { name = "numkong", marker = "extra == 'similarity'", git = "https://github.com/ashvardanian/NumKong?rev=d8df8d51b2f6250b8f3f1b8c9999884067050023" },
+    { name = "numkong", marker = "extra == 'attention'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'cuda'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'dots'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'each'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'geospatial'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'maxsim'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'metal'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'reduce'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'rocm'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'shapes'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'similarities'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
+    { name = "numkong", marker = "extra == 'similarity'", git = "https://github.com/ashvardanian/NumKong?rev=6d5a08451e01d4b3091fe2f4c1731d216be3271e" },
     { name = "numpy", marker = "extra == 'attention'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'cuda'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'dots'", specifier = ">=2.5" },

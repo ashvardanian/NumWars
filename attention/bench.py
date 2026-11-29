@@ -10,9 +10,9 @@ With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES 
 `attention/numkong/bf16/16384x128x16384<cuda:0>` for every dtype NumKong's GPU attention takes,
 against PyTorch's fused `scaled_dot_product_attention` under each backend that accepts the shape,
 labelled like `<cudnn,cuda:0>`, and on CUDA a CuPy matmul + softmax floor mirroring the NumPy one.
-A Metal device adds PyTorch's MPS and MLX's fused attention, labelled like `<metal:0>`, and none of
-NumKong's, whose Python binding runs Metal memory on its CPU kernels. Every round synchronizes, and a
-first round that strays from NumKong's CPU attention on the leading queries is marked ✗.
+A Metal device adds NumKong's rows over copies in its unified memory, and PyTorch's MPS and MLX's fused
+attention, labelled like `<metal:0>`. Every round synchronizes, and a first round that strays from
+NumKong's CPU attention on the leading queries is marked ✗.
 
 Can be run with uv:
     uv run --with numkong,numpy,tabulate,torch attention/bench.py
@@ -187,10 +187,14 @@ def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: S
 # Relative error a GPU row may show against the CPU, which sums the keys in another order.
 GPU_TOLERANCE = 1e-3
 
-# Relative error NumKong's GPU rows may show against its CPU attention per input dtype: the CPU rounds
-# `bf16` and `e4m3` probabilities to BF16, so two roundings that fall differently still agree, and SM120
-# rounds `e4m3` probabilities to E4M3 for its native MMAs, half an ULP of a 3-bit mantissa.
-NUMKONG_TOLERANCES = {"bf16": 2**-6, "f16": GPU_TOLERANCE, "e4m3": 2**-4, "i8": GPU_TOLERANCE}
+# The spacing at 1 of each precision NumKong rounds the softmax weights to before `P × V`, per input dtype:
+# BF16 for `bf16`, F16 for `f16`, E4M3 for `e4m3` as SM120 rounds them for its native MMAs, and the 1/255
+# steps of the U8 weights `i8` quantizes to.
+WEIGHTS_EPSILONS = {"bf16": 2**-7, "f16": 2**-10, "e4m3": 2**-3, "i8": 1 / 255}
+
+# Relative error NumKong's GPU rows may show against its CPU attention: twice the spacing of the weights
+# each side rounds, the rounding the dots suite grants a rival's output, or the summation tolerance if larger.
+NUMKONG_TOLERANCES = {dtype: max(GPU_TOLERANCE, 2 * epsilon) for dtype, epsilon in WEIGHTS_EPSILONS.items()}
 
 # Leading queries a GPU result's first round is compared on.
 CHECKED_ROWS = 16
@@ -270,6 +274,38 @@ def numkong_gpu_round(device: GpuDevice, queries, keys, values, head_dim: int, d
     return numkong_round
 
 
+def numkong_metal_round(device: GpuDevice, queries_host, keys_host, values_host, head_dim: int, dtype_str: str):
+    """NumKong's attention of copies of the host operands on a Metal `device`, returning its synchronized output."""
+    nk_dtype = numkong_dtype_name(dtype_str)
+    pack_bytes = nk.AttentionPackedMatrix.pack_size(
+        HEAD_COUNT, head_dim, keys_host.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
+    )
+    storage = metal.numkong_operand(device, nk.zeros((pack_bytes,), dtype="uint8"))
+    key_offsets, query_offsets = (
+        metal.numkong_operand(device, np.array([0, count], dtype=np.uint32))
+        for count in (keys_host.shape[0], queries_host.shape[0])
+    )
+    key_values = nk.attention_pack(
+        metal.numkong_operand(device, keys_host),
+        metal.numkong_operand(device, values_host),
+        key_offsets=key_offsets,
+        depth=head_dim,
+        out=storage,
+        capabilities=device.capabilities,
+        stream=device.stream,
+    )
+    queries = metal.numkong_operand(device, queries_host)
+    output = metal.numkong_operand(device, nk.zeros(queries_host.shape, dtype="float32"))
+    found = torch.from_dlpack(output)
+
+    def numkong_round():
+        nk.attention_packed(queries, key_values, query_offsets=query_offsets, out=output, stream=device.stream)
+        nk.synchronize(device.capabilities, stream=device.stream)
+        return found
+
+    return numkong_round
+
+
 def benchmark_gpu(
     device: GpuDevice, kv_length: int, head_dim: int, query_count: int, dtype_str: str, settings: Settings
 ) -> list[BenchmarkResult]:
@@ -290,11 +326,9 @@ def benchmark_gpu(
             numkong = {("numkong", device.label): numkong_gpu_round(device, *operands, head_dim, dtype_str)}
             rivals = rocm.attention_rivals(device, dtype_str, *operands, head_dim)
         case "metal":
-            name = f"attention/numkong/{dtype_str}/{size}{device.label}"
-            if settings.output == "table" and settings.selects(name):
-                print(f"Skipping {name}: {metal.NUMKONG_REFUSAL}")
-            numkong, rivals = {}, metal.attention_rivals(device, dtype_str, hosts, head_dim)
-    # The rivals round their outputs to their input precision, coarser than the keys' summation error.
+            numkong = {("numkong", device.label): numkong_metal_round(device, *hosts, head_dim, dtype_str)}
+            rivals = metal.attention_rivals(device, dtype_str, hosts, head_dim)
+    # The rivals round their scores, weights and outputs to their input precision.
     rounds = {
         key: (one_round, contextlib.nullcontext(), "f32", NUMKONG_TOLERANCES[dtype_str])
         for key, one_round in numkong.items()

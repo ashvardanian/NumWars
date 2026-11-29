@@ -6,7 +6,7 @@ Computes pairwise distance matrices using packed kernels (angulars_packed / eucl
 
 The SYRK rows score one matrix against itself, A × Aᵀ, with the `*_symmetric` kernels filling the upper triangle for NumKong and `pdist` returning the condensed upper triangle for SciPy, and count only the n(n+1)/2 pairs of that triangle times the depth.
 
-With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like `similarities/angular/numkong/bf16<cuda:0>` for every dtype NumKong's kernels take through DLPack. On CUDA, CuPy races them the way the CPU rivals do, a cuBLAS product and one fused norm epilogue over norms computed beforehand, and `torch.cdist` races the Euclidean ones, as it does alone on ROCm. A Metal device adds MLX rows racing that way and PyTorch's MPS `torch.cdist`, like `similarities/angular/mlx/bf16<metal:0>`, and none of NumKong's, whose Python binding runs Metal memory on its CPU kernels. Operands are random, every round synchronizes, and each first round is checked against NumKong's CPU kernel on the leading rows.
+With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like `similarities/angular/numkong/bf16<cuda:0>` for every dtype NumKong's kernels take through DLPack. On CUDA, CuPy races them the way the CPU rivals do, a cuBLAS product and one fused norm epilogue over norms computed beforehand, and `torch.cdist` races the Euclidean ones, as it does alone on ROCm. A Metal device adds NumKong's rows for every dtype its Metal kernels take, over copies in its unified memory, MLX rows racing the way CuPy does and PyTorch's MPS `torch.cdist`, like `similarities/angular/mlx/bf16<metal:0>`. Operands are random, every round synchronizes, and each first round is checked against NumKong's CPU kernel on the leading rows.
 
 Can be run with uv:
     uv run --with numkong,numpy,scipy,tabulate similarities/bench.py
@@ -328,6 +328,39 @@ def numkong_gpu_round(device: GpuDevice, metric: str, a, b, output_dtype, ndim: 
     return numkong_round
 
 
+def numkong_metal_round(
+    device: GpuDevice, metric: str, a_host, b_host, output_dtype, ndim: int, dtype_str: str, symmetric: bool
+):
+    """NumKong's `metric` between the rows of copies of the host operands on a Metal `device`, returning its
+    synchronized output, raising `LookupError` for a dtype without Metal kernels."""
+    nk_dtype = numkong_dtype_name(dtype_str)
+    # Sized ahead of either workload, as the size is what refuses a dtype without Metal kernels.
+    pack_bytes = nk.PackedMatrix.pack_size(b_host.shape[0], ndim, nk_dtype, capabilities=device.capabilities)
+    a = metal.numkong_operand(device, a_host)
+    output = metal.numkong_operand(device, nk.zeros((a_host.shape[0], b_host.shape[0]), dtype=str(output_dtype)))
+    found = torch.from_dlpack(output)
+    if symmetric:
+        kernel = SYMMETRIC_KERNELS[metric]
+
+        def numkong_round():
+            kernel(a, dtype=nk_dtype, out=output, capabilities=device.capabilities, stream=device.stream)
+            nk.synchronize(device.capabilities, stream=device.stream)
+            return found
+
+    else:
+        storage = metal.numkong_operand(device, nk.zeros((pack_bytes,), dtype="uint8"))
+        b = metal.numkong_operand(device, b_host)
+        packed = nk.dots_pack(b, dtype=nk_dtype, out=storage, capabilities=device.capabilities, stream=device.stream)
+        kernel = PACKED_KERNELS[metric]
+
+        def numkong_round():
+            kernel(a, packed, out=output, stream=device.stream)
+            nk.synchronize(device.capabilities, stream=device.stream)
+            return found
+
+    return numkong_round
+
+
 def benchmark_gpu(
     device: GpuDevice, workload: str, batch_size: int, ndim: int, dtype_str: str, settings: Settings
 ) -> list[BenchmarkResult]:
@@ -352,9 +385,16 @@ def benchmark_gpu(
             numkong = numkong_gpu_round(device, metric, a, b, expected.dtype, ndim, dtype_str, symmetric)
             rounds = {"numkong": numkong, **rocm.similarities_rivals(metric, dtype_str, a, b)}
         case "metal":
-            if settings.output == "table" and settings.selects(names["numkong"]):
-                print(f"Skipping {names['numkong']}: {metal.NUMKONG_REFUSAL}")
-            rounds = metal.similarities_rivals(metric, dtype_str, a_host, b_host)
+            try:
+                numkong = numkong_metal_round(
+                    device, metric, a_host, b_host, expected.dtype, ndim, dtype_str, symmetric
+                )
+                rounds = {"numkong": numkong}
+            except LookupError:
+                if settings.output == "table" and settings.selects(names["numkong"]):
+                    print(f"Skipping {names['numkong']}: NumKong has no Metal kernels for {dtype_str}")
+                rounds = {}
+            rounds |= metal.similarities_rivals(metric, dtype_str, a_host, b_host)
     operations = symmetric_operations(batch_size, ndim) if symmetric else batch_size * batch_size * ndim
     results = []
     for library, one_round in rounds.items():

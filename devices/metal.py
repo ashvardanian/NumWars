@@ -1,8 +1,10 @@
 """Metal rivals of the GPU suites: PyTorch on MPS and MLX, over copies of the host operands in the unified
-memory of an Apple GPU. Each round returns PyTorch tensors, which MLX arrays become through DLPack without
-a copy."""
+memory of an Apple GPU, beside the copies NumKong's own Metal rows read. Each round returns PyTorch tensors,
+which MLX arrays and NumKong tensors become through DLPack without a copy."""
 
 import contextlib
+
+import numkong as nk
 
 from numwars import GpuDevice
 
@@ -19,9 +21,10 @@ except ImportError:
 # The dtypes MPS and MLX both hold on the GPU, by the name rows carry, and their type in either library.
 DTYPES = {"f32": "float32", "f16": "float16", "bf16": "bfloat16", "i8": "int8"}
 
-# NumKong imports Metal memory, from DLPack or `copy(capabilities=...)`, as host memory, and `capabilities=`
-# keeps CPU capabilities only, so its Python binding runs nothing on a Metal device.
-NUMKONG_REFUSAL = "NumKong's Python binding runs Metal memory on its CPU kernels"
+
+def numkong_operand(device: GpuDevice, host):
+    """A copy of `host` in NumKong's unified memory on `device`, the only memory its Metal kernels reach."""
+    return nk.Tensor(host).copy(capabilities=device.capabilities, stream=device.stream)
 
 
 def torch_operand(host, dtype_str: str):

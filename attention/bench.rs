@@ -222,15 +222,25 @@ pub fn bench_attention(c: &mut Criterion, settings: &Settings) {
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 const CHECKED_ROWS: usize = 16;
 
-/// Relative error a GPU row may show against the CPU when the CPU rounds the probabilities to BF16,
-/// as it does for `bf16` and `e4m3` inputs, so two roundings that fall differently still agree.
+/// The spacing of each precision the softmax weights are rounded to before `P × V`, at 1: BF16 for
+/// `bf16`, F16 for `f16`, E4M3 for `e4m3` as SM120 rounds them for its native MMAs, and the 1/255
+/// steps of the U8 weights `i8` quantizes to.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-const BF16_PROBABILITIES_TOLERANCE: f64 = 1.0 / 64.0;
+const BF16_EPSILON: f64 = 1.0 / 128.0;
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const F16_EPSILON: f64 = 1.0 / 1024.0;
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const E4M3_EPSILON: f64 = 1.0 / 8.0;
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const U8_EPSILON: f64 = 1.0 / 255.0;
 
-/// Relative error a GPU row may show against the CPU's BF16 probabilities when the GPU rounds its
-/// own to E4M3 for native E4M3 MMAs, as SM120 does: one half-ULP of a 3-bit mantissa.
+/// Relative error a GPU attention row may show against the CPU's when each rounds its softmax
+/// weights to a precision of spacing `epsilon`, the rounding the dots suite grants a rival's output:
+/// twice the spacing, or the summation tolerance if larger.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-const E4M3_PROBABILITIES_TOLERANCE: f64 = 1.0 / 16.0;
+fn rounded_tolerance(epsilon: f64) -> f64 {
+    GPU_TOLERANCE.max(2.0 * epsilon)
+}
 
 /// The rival's softmax between its two cuBLASLt products, over each row of scores in place and in
 /// the input precision, as candle's CPU composition keeps them: BF16 when `BRAIN` is set, else F16.
@@ -396,8 +406,8 @@ fn bench_cublaslt<T: GpuScalar + nk::NumberLike>(
         .iter()
         .map(|value| value.to_f64())
         .collect();
-    // The rival rounds its outputs to its input precision, coarser than the keys' summation error.
-    let tolerance = GPU_TOLERANCE.max(if brain == 1 { 2.0 / 128.0 } else { 2.0 / 1024.0 });
+    // The rival rounds its scores, weights and outputs to its input precision.
+    let tolerance = rounded_tolerance(if brain == 1 { BF16_EPSILON } else { F16_EPSILON });
     if let Err(error) = gpu_check(&format!("{name}/cublaslt"), &found, expected, width, false, tolerance) {
         println!("✗ {error}");
     }
@@ -459,11 +469,11 @@ fn bench_candle<T: GpuScalar + nk::NumberLike>(
         Ok(found) => found,
         Err(error) => return println!("{name}/candle is unavailable: {error}"),
     };
-    // The rival rounds its outputs to its input precision, coarser than the keys' summation error.
-    let tolerance = GPU_TOLERANCE.max(if dtype == DType::BF16 {
-        2.0 / 128.0
+    // The rival rounds its scores, weights and outputs to its input precision.
+    let tolerance = rounded_tolerance(if dtype == DType::BF16 {
+        BF16_EPSILON
     } else {
-        2.0 / 1024.0
+        F16_EPSILON
     });
     if let Err(error) = gpu_check(&format!("{name}/candle"), &found, expected, width, false, tolerance) {
         println!("✗ {error}");
@@ -552,17 +562,19 @@ fn bench_attention_gpu<T: GpuScalar + nk::Attention>(
 /// Every dtype NumKong's GPU attention takes, on each GPU; the vendor's rival races the 16-bit floats.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
 fn bench_attention_gpus(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice]) {
+    let bf16_tolerance = rounded_tolerance(BF16_EPSILON);
     bench_attention_gpu::<nk::bf16>(
         c,
         settings,
         devices,
         "bf16",
-        BF16_PROBABILITIES_TOLERANCE,
+        bf16_tolerance,
         Some(bench_rival::<nk::bf16>),
     );
-    bench_attention_gpu::<nk::f16>(c, settings, devices, "f16", GPU_TOLERANCE, Some(bench_rival::<nk::f16>));
-    bench_attention_gpu::<nk::e4m3>(c, settings, devices, "e4m3", E4M3_PROBABILITIES_TOLERANCE, None);
-    bench_attention_gpu::<i8>(c, settings, devices, "i8", GPU_TOLERANCE, None);
+    let f16_tolerance = rounded_tolerance(F16_EPSILON);
+    bench_attention_gpu::<nk::f16>(c, settings, devices, "f16", f16_tolerance, Some(bench_rival::<nk::f16>));
+    bench_attention_gpu::<nk::e4m3>(c, settings, devices, "e4m3", rounded_tolerance(E4M3_EPSILON), None);
+    bench_attention_gpu::<i8>(c, settings, devices, "i8", rounded_tolerance(U8_EPSILON), None);
 }
 
 // endregion
