@@ -237,6 +237,66 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`.
 
 > Measured November 27, 2026.
 
+## 20× Apple M5 Pro GPU
+
+### Rust
+
+The Apple GPU rows run at 4096×4096×4096, a quarter of the SM120 side, on Metal 4.
+
+NumKong has no Apple GPU kernel yet for f32 or f64 inputs, so those rows and their rivals are absent.
+
+| NumKong                           |      Speed | Speedup | Alternative                       |      Speed |
+| :-------------------------------- | ---------: | ------: | :-------------------------------- | ---------: |
+| `nk_dots_packed`, _i8 → i32_      | 50.2 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _u8 → u32_      | 47.9 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _bf16 → f32_    | 18.5 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _f16 → f32_     | 17.8 TSO/s |   0.75× | `MPSMatrixMultiplication`         | 23.7 TSO/s |
+| `nk_dots_packed`, _e4m3 → f32_    | 8.23 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _e5m2 → f32_    | 12.1 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _e2m3 → f32_    | 8.53 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _e3m2 → f32_    | 8.45 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _e2m1 → f32_    | 11.9 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _i4 → i32_      | 8.35 TSO/s |       – | –                                 |          – |
+| `nk_dots_packed`, _u4 → u32_      | 8.46 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _i8 → i32_   | 47.7 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _u8 → u32_   | 45.2 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _bf16 → f32_ | 21.3 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _f16 → f32_  | 20.8 TSO/s |   1.71× | `MPSMatrixMultiplication`, A × Aᵀ | 12.1 TSO/s |
+| `nk_dots_symmetric`, _e4m3 → f32_ | 8.11 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _e5m2 → f32_ | 12.9 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _e2m3 → f32_ | 8.22 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _e3m2 → f32_ | 8.19 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _e2m1 → f32_ | 11.4 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _i4 → i32_   | 8.62 TSO/s |       – | –                                 |          – |
+| `nk_dots_symmetric`, _u4 → u32_   | 8.88 TSO/s |       – | –                                 |          – |
+
+> Measured November 28, 2026.
+
+### Python
+
+| NumKong                                |      Speed | Speedup | Alternative                              |       Speed |
+| :------------------------------------- | ---------: | ------: | :--------------------------------------- | ----------: |
+| `numkong.dots_packed`, _i8 → i32_      | 48.5 TSO/s |   48.1× | `torch._int_mm`, _i8 → i32_              |  1.01 TSO/s |
+| `numkong.dots_packed`, _u8 → u32_      | 48.9 TSO/s |       – | –                                        |           – |
+| `numkong.dots_packed`, _bf16 → f32_    | 19.8 TSO/s |   0.75× | `mlx.core.matmul`, _bf16 → bf16_         |  26.4 TSO/s |
+| `numkong.dots_packed`, _f16 → f32_     | 19.7 TSO/s |    0.8× | `mlx.core.matmul`, _f16 → f16_           |  24.7 TSO/s |
+| `numkong.dots_packed`, _e4m3 → f32_    | 8.46 TSO/s |       – | –                                        |           – |
+| `numkong.dots_packed`, _e5m2 → f32_    | 12.2 TSO/s |       – | –                                        |           – |
+| `numkong.dots_packed`, _e2m1 → f32_    | 13.0 TSO/s |       – | –                                        |           – |
+| `numkong.dots_packed`, _i4 → i32_      | 8.40 TSO/s |       – | –                                        |           – |
+| `numkong.dots_packed`, _u4 → u32_      | 8.60 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _i8 → i32_   | 47.3 TSO/s |   93.8× | `torch._int_mm`, _i8 → i32_, A × Aᵀ      | 0.505 TSO/s |
+| `numkong.dots_symmetric`, _u8 → u32_   | 45.7 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _bf16 → f32_ | 21.9 TSO/s |   1.62× | `mlx.core.matmul`, _bf16 → bf16_, A × Aᵀ |  13.6 TSO/s |
+| `numkong.dots_symmetric`, _f16 → f32_  | 21.4 TSO/s |   1.63× | `mlx.core.matmul`, _f16 → f16_, A × Aᵀ   |  13.1 TSO/s |
+| `numkong.dots_symmetric`, _e4m3 → f32_ | 8.19 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _e5m2 → f32_ | 13.0 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _e2m1 → f32_ | 12.2 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _i4 → i32_   | 8.64 TSO/s |       – | –                                        |           – |
+| `numkong.dots_symmetric`, _u4 → u32_   | 8.91 TSO/s |       – | –                                        |           – |
+
+> Measured November 28, 2026.
+
 ## Run It
 
 ### Rust

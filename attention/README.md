@@ -126,6 +126,32 @@ Also benchmarked: `torch.nn.functional.scaled_dot_product_attention<flash>`, `to
 
 > Measured November 27, 2026.
 
+## 20× Apple M5 Pro GPU
+
+### Rust
+
+The Apple GPU rows run 4096 queries over 4096 keys, a quarter of the SM120 shape, on Metal 4.
+
+| NumKong                             |      Speed | Speedup | Alternative                                  |        Speed |
+| :---------------------------------- | ---------: | ------: | :------------------------------------------- | -----------: |
+| `nk_attention_packed`, _bf16 → f32_ | 15.3 TSO/s |   4.59× | `candle_core::Tensor::matmul`, _bf16 → bf16_ |   3.34 TSO/s |
+| `nk_attention_packed`, _f16 → f32_  | 15.3 TSO/s |   4.62× | `candle_core::Tensor::matmul`, _f16 → f16_   | 3.32 TSO/s ✗ |
+| `nk_attention_packed`, _e4m3 → f32_ | 2.80 TSO/s |       – | –                                            |            – |
+| `nk_attention_packed`, _i8 → f32_   | 1.87 TSO/s |       – | –                                            |            – |
+
+> Measured November 28, 2026.
+
+### Python
+
+| NumKong                                  |      Speed | Speedup | Alternative                                                 |      Speed |
+| :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------- | ---------: |
+| `numkong.attention_packed`, _bf16 → f32_ | 15.3 TSO/s |   0.63× | `mlx.core.fast.scaled_dot_product_attention`, _bf16 → bf16_ | 24.2 TSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 15.3 TSO/s |   0.63× | `mlx.core.fast.scaled_dot_product_attention`, _f16 → f16_   | 24.2 TSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 2.80 TSO/s |       – | –                                                           |          – |
+| `numkong.attention_packed`, _i8 → f32_   | 1.85 TSO/s |       – | –                                                           |          – |
+
+> Measured November 28, 2026.
+
 ## Settings
 
 | Variable              | Meaning            |

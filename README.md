@@ -24,9 +24,8 @@ Of course, the APIs and internal kernels of those projects are different.
 So this repository focuses on the workload families NumKong was designed for and compares their effective throughput using the native unit for each operation family instead of forcing everything into fake global `ops/s`.
 
 > [!IMPORTANT]
-> The charts below were measured single-threaded on one core of an Intel Xeon6 Granite Rapids.
-> Each suite README keeps its reference numbers per machine, in Intel Xeon6 Granite Rapids, AWS Graviton4 and Apple M5 Pro CPU sections, all single-threaded.
-> The `dots`, `similarities` and `attention` READMEs add a 188× Nvidia SM120 section with GPU rows.
+> The charts below were measured single-threaded on one CPU core.
+> Each suite README keeps its reference numbers per machine, single-threaded on CPUs, and the `dots`, `similarities` and `attention` READMEs add GPU sections.
 > They will vary with CPU model, compiler flags, BLAS backend, and problem size.
 > Rebuild and rerun on your own hardware before treating them as absolute.
 
@@ -405,7 +404,7 @@ In Python, they need NumKong built with `-C cmake.define.NUMKONG_CUDA_ARCH=<code
 
 ```bash
 pip install -e ".[cuda]" --extra-index-url https://download.pytorch.org/whl/cu130
-pip install "numkong @ git+https://github.com/ashvardanian/NumKong@d8df8d51b2f6250b8f3f1b8c9999884067050023" -C cmake.define.NUMKONG_CUDA_ARCH=120f
+pip install "numkong @ git+https://github.com/ashvardanian/NumKong@6d5a08451e01d4b3091fe2f4c1731d216be3271e" -C cmake.define.NUMKONG_CUDA_ARCH=120f
 NUMWARS_DEVICES=cuda:0 NUMWARS_FILTER=cuda NUMWARS_BATCH_PER_CORE=16384 python similarities/bench.py
 ```
 
@@ -417,7 +416,7 @@ An empty variable counts as unset, and a value that does not parse stops the run
 Install with `uv` and run any suite directly:
 
 ```bash
-uv run --with "numkong @ git+https://github.com/ashvardanian/NumKong@d8df8d51b2f6250b8f3f1b8c9999884067050023" \
+uv run --with "numkong @ git+https://github.com/ashvardanian/NumKong@6d5a08451e01d4b3091fe2f4c1731d216be3271e" \
 --with "numpy,scipy,tabulate,ml_dtypes" python similarity/bench.py
 ```
 
