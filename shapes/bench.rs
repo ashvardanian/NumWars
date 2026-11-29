@@ -9,6 +9,11 @@
 //! Wasserstein-Procrustes alternation with `lapjv`'s assignments and nalgebra's SVD.
 //! Gromov-Wasserstein has no Rust competitor.
 //!
+//! A `cuda`, `rocm` or `metal` build adds a group for each GPU in NUMWARS_DEVICES, named like
+//! `shapes/chamfers/f16/256x256x32<cuda:0>`, over a 256 × 256 tile of clouds packed into unified
+//! memory, each round synchronized and the first checked against NumKong's CPU kernel on the
+//! leading rows.
+//!
 //! Run with:
 //! ```bash
 //! cargo bench --features bench_shapes --bench bench_shapes
@@ -27,10 +32,21 @@ use numkong as nk;
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt, SeedableRng};
 
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+use numwars::{gpu_check, gpu_devices, GpuDevice, GPU_TOLERANCE};
 use numwars::{try_spawn_pool, Settings};
 
 /// Row and column clouds per call, the square tile NumKong's own benchmarks time.
 const CLOUD_COUNT: usize = 8;
+
+/// Row and column clouds per GPU call, the tile NumKong's own GPU benchmarks time, which a smaller
+/// one leaves idle.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const GPU_CLOUD_COUNT: usize = 256;
+
+/// Leading row clouds of a GPU tile checked against the CPU.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+const CHECKED_ROWS: usize = 4;
 
 // region: Operation Model
 
@@ -290,6 +306,134 @@ fn bench_kind_dtype<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
     group.finish();
 }
 
+/// Workspace bytes `kind` takes between clouds of up to `points` points under `capabilities`.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn workspace_bytes<T: nk::Shapes>(kind: ShapeKind, points: usize, capabilities: nk::Capabilities) -> usize {
+    match kind {
+        ShapeKind::Chamfers => T::chamfers_workspace_size(points, points, capabilities),
+        ShapeKind::Hausdorffs => Ok(0),
+        ShapeKind::WassersteinProcrustes => T::wassersteinprocrustes_workspace_size(points, points, capabilities),
+        ShapeKind::GromovWassersteins => T::gromovwassersteins_workspace_size(points, points, capabilities),
+    }
+    .expect("Failed to size the workspace")
+}
+
+/// Every pair of `rows` and `columns` scored by `kind` on `stream`, waiting for it.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn score_on<T: nk::Shapes, Rows: nk::Allocator, Columns: nk::Allocator>(
+    kind: ShapeKind,
+    stream: &nk::Stream,
+    rows: &nk::ShapesPackedMatrix<T, Rows>,
+    columns: &nk::ShapesPackedMatrix<T, Columns>,
+    distances: &mut [T::Distance],
+    workspace: &mut [u8],
+) {
+    stream
+        .scope(|scope| match kind {
+            ShapeKind::Chamfers => rows.chamfers_on(scope, columns, distances, None, T::UNBOUNDED, workspace),
+            ShapeKind::Hausdorffs => rows.hausdorffs_on(scope, columns, distances, None, T::UNBOUNDED),
+            ShapeKind::WassersteinProcrustes => {
+                rows.wassersteinprocrustes_on(scope, columns, distances, None, workspace)
+            }
+            ShapeKind::GromovWassersteins => rows.gromovwassersteins_on(scope, columns, distances, None, workspace),
+        })
+        .expect("Shape distances failed");
+}
+
+/// `kind` over a tile of `T` clouds on each GPU, packed into unified memory, each round
+/// synchronized and the first checked against NumKong's CPU kernel on the leading rows.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn bench_kind_dtype_gpu<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
+    c: &mut Criterion,
+    settings: &Settings,
+    devices: &[GpuDevice],
+    kind: ShapeKind,
+    dtype: &str,
+) where
+    T::Distance: Into<f64>,
+{
+    let points = settings.shape_points;
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let mut clouds = || {
+        let clouds = (0..GPU_CLOUD_COUNT).map(|_| generate_point_cloud::<T>(&mut rng, points));
+        clouds.collect::<Vec<_>>()
+    };
+    let (rows, columns) = (clouds(), clouds());
+    let row_slices: Vec<&[[T; 3]]> = rows.iter().map(Vec::as_slice).collect();
+    let column_slices: Vec<&[[T; 3]]> = columns.iter().map(Vec::as_slice).collect();
+    let mut expected: Option<Vec<T::Distance>> = None;
+    for device in devices {
+        let name = format!(
+            "shapes/{}/{dtype}/{GPU_CLOUD_COUNT}x{GPU_CLOUD_COUNT}x{points}{}",
+            kind.slug(),
+            device.label()
+        );
+        if !settings.selects(&name) {
+            continue;
+        }
+        let expected = expected.get_or_insert_with(|| {
+            let stream = nk::Stream::default(nk::Capabilities::enabled_cpu());
+            let leading = nk::ShapesPackedMatrix::<T>::new(&row_slices[..CHECKED_ROWS]).expect("Failed to pack rows");
+            let all = nk::ShapesPackedMatrix::<T>::new(&column_slices).expect("Failed to pack columns");
+            let mut workspace = Vec::new_in(nk::UnifiedAllocator::new(&stream));
+            workspace.resize(workspace_bytes::<T>(kind, points, stream.capabilities()), 0u8);
+            let mut distances = vec![T::Distance::default(); CHECKED_ROWS * GPU_CLOUD_COUNT];
+            score_on(kind, &stream, &leading, &all, &mut distances, &mut workspace);
+            distances
+        });
+        let row_pack =
+            nk::ShapesPackedMatrix::<T, _>::new_in(&row_slices, device.allocator()).expect("Failed to pack rows");
+        let column_pack =
+            nk::ShapesPackedMatrix::<T, _>::new_in(&column_slices, device.allocator()).expect("Failed to pack columns");
+        let mut distances = Vec::new_in(device.allocator());
+        distances.resize(GPU_CLOUD_COUNT * GPU_CLOUD_COUNT, T::Distance::default());
+        let mut workspace = Vec::new_in(device.allocator());
+        workspace.resize(workspace_bytes::<T>(kind, points, device.capabilities), 0u8);
+        score_on(
+            kind,
+            &device.stream,
+            &row_pack,
+            &column_pack,
+            &mut distances,
+            &mut workspace,
+        );
+        let leading = &distances[..CHECKED_ROWS * GPU_CLOUD_COUNT];
+        gpu_check(&name, leading, expected, GPU_CLOUD_COUNT, false, GPU_TOLERANCE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut group = c.benchmark_group(&name);
+        group.throughput(Throughput::Elements((GPU_CLOUD_COUNT * GPU_CLOUD_COUNT) as u64));
+        group.bench_function("numkong", |bench| {
+            bench.iter(|| {
+                score_on(
+                    kind,
+                    &device.stream,
+                    &row_pack,
+                    &column_pack,
+                    &mut distances,
+                    &mut workspace,
+                );
+                device.synchronize();
+            })
+        });
+        group.finish();
+    }
+}
+
+/// Every shape kind on each GPU over `f32` clouds, scored in `f64`, and `f16` clouds, scored in `f32`.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn bench_shapes_gpu(c: &mut Criterion, settings: &Settings, devices: &[GpuDevice]) {
+    let kinds = [
+        ShapeKind::Chamfers,
+        ShapeKind::Hausdorffs,
+        ShapeKind::WassersteinProcrustes,
+        ShapeKind::GromovWassersteins,
+    ];
+    for kind in kinds {
+        bench_kind_dtype_gpu::<f32>(c, settings, devices, kind, "f32");
+        bench_kind_dtype_gpu::<nk::f16>(c, settings, devices, kind, "f16");
+    }
+}
+
 /// Benchmark every shape kind over `f32` clouds, scored in `f64`, and `f16` clouds, scored in `f32`.
 pub fn bench_shapes(c: &mut Criterion, settings: &Settings) {
     let kinds = [
@@ -363,8 +507,12 @@ fn main() {
     nk::Capabilities::enabled_cpu()
         .configure_thread_cpu()
         .expect("Failed to configure the thread");
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+    let devices = gpu_devices(&settings);
     let mut criterion = numwars::configure_criterion(&settings);
     bench_shapes(&mut criterion, &settings);
+    #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+    bench_shapes_gpu(&mut criterion, &settings, &devices);
     criterion.final_summary();
 }
 

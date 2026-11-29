@@ -127,7 +127,7 @@ except ImportError:
 # region: Settings
 
 # Suites that put rows on a GPU, and so accept `NUMWARS_DEVICES`.
-GPU_SUITES = ("dots", "similarities", "attention")
+GPU_SUITES = ("dots", "similarities", "attention", "shapes")
 
 
 @dataclass(frozen=True)

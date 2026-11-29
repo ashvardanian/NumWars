@@ -113,7 +113,7 @@ pub fn spell_duration(duration: Duration) -> String {
 // region: Settings
 
 /// Suites that put rows on a GPU, and so accept `NUMWARS_DEVICES`.
-pub const GPU_SUITES: [&str; 3] = ["dots", "similarities", "attention"];
+pub const GPU_SUITES: [&str; 4] = ["dots", "similarities", "attention", "shapes"];
 
 /// Every `NUMWARS_*` setting, read once at the top of `main` and passed down. Mirrors the Python
 /// `Settings` field for field, plus `sample_size`.

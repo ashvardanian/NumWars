@@ -5,7 +5,9 @@ Every call scores 8 row clouds against 8 column clouds of 32 points each, with t
 Clouds pack once outside the timed loop, centered and rotated onto their principal axes, and every distance takes the best of the 8 sign flips of those axes.
 The baselines pack the same way and search the same flips.
 Between clouds of one size the exact transport plan is an assignment, so the Wasserstein-Procrustes baselines alternate an optimal assignment with a Procrustes fit, through `lapjv` and nalgebra's SVD in Rust and SciPy's `linear_sum_assignment` and `orthogonal_procrustes` in Python.
-Gromov-Wasserstein has no Rust competitor, and POT's `gromov_wasserstein2` is timed in Python but not raced: it runs one start and stops after a few iterations, while NumKong runs three starts to a lower loss.
+Gromov-Wasserstein has no Rust competitor.
+In Python, POT's `gromov_wasserstein2` races it with equal work: from the same 3 starts NumKong's Wasserstein-Procrustes reaches, under NumKong's cap of 32 steps and its stopping tolerance, and the run checks that no POT loss undercuts NumKong's beyond the error bound.
+GPU rows score a 256 × 256 tile of clouds packed into unified memory, which a smaller tile leaves idle, and have no alternative.
 The unit is MP/s, or million cloud pairs per second.
 Speedup is NumKong's speed over the fastest alternative on the same chip, in the same language, on the same operation and input type.
 A `–` marks a row without an alternative, `✗` a result that failed its check, and `⋯` a cell not measured on this chip.
