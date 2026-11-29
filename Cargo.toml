@@ -20,7 +20,7 @@ criterion = {version = "0.8", default-features = false}
 forkunion = {version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", optional = true}
 half = {version = "2.4", optional = true}
 num-traits = {version = "0.2", optional = true}
-numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", rev = "1477398f24ef49ec0649f569b193371b8dd301aa", default-features = false, features = ["std"]}
+numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", rev = "ba0a6ccdad011777b29b0767527d032ffae6e632", default-features = false, features = ["std"]}
 rand = {version = "0.10", optional = true}
 regex = "1.11"
 

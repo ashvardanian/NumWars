@@ -2128,7 +2128,7 @@ dependencies = [
 [[package]]
 name = "numkong"
 version = "8.0.0-rc.1"
-source = "git+https://github.com/ashvardanian/NumKong?rev=1477398f24ef49ec0649f569b193371b8dd301aa#1477398f24ef49ec0649f569b193371b8dd301aa"
+source = "git+https://github.com/ashvardanian/NumKong?rev=ba0a6ccdad011777b29b0767527d032ffae6e632#ba0a6ccdad011777b29b0767527d032ffae6e632"
 dependencies = [
  "cmake",
  "forkunion",
