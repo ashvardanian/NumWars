@@ -1,12 +1,13 @@
 # Shapes Benchmarks
 
 Many-to-many shape distance benchmarks between 3D point clouds, comparing NumKong against nalgebra, lapjv, SciPy, and POT.
-Every call scores 8 row clouds against 8 column clouds of 32 points each, with the correspondence-free distances that replaced mesh alignment: _Chamfer_, _Hausdorff_, _Wasserstein-Procrustes_ and _Gromov-Wasserstein_.
+Every CPU call scores 8 row clouds against 8 column clouds of 32 points each, with the correspondence-free distances that replaced mesh alignment: _Chamfer_, _Hausdorff_, _Wasserstein-Procrustes_ and _Gromov-Wasserstein_.
 Clouds pack once outside the timed loop, centered and rotated onto their principal axes, and every distance takes the best of the 8 sign flips of those axes.
 The baselines pack the same way and search the same flips.
 Between clouds of one size the exact transport plan is an assignment, so the Wasserstein-Procrustes baselines alternate an optimal assignment with a Procrustes fit, through `lapjv` and nalgebra's SVD in Rust and SciPy's `linear_sum_assignment` and `orthogonal_procrustes` in Python.
 Gromov-Wasserstein has no Rust competitor.
-In Python, POT's `gromov_wasserstein2` races it with equal work: from the same 3 starts NumKong's Wasserstein-Procrustes reaches, under NumKong's cap of 32 steps and its stopping tolerance, and the run checks that no POT loss undercuts NumKong's beyond the error bound.
+In Python, POT's `gromov_wasserstein2` times the search from three precomputed plans, including two Wasserstein-Procrustes plans.
+NumKong computes its starting plans in the timed call, and the benchmark checks that no POT loss undercuts NumKong's beyond the error bound.
 GPU rows score a 256 × 256 tile of clouds packed into unified memory, which a smaller tile leaves idle, and have no alternative.
 The unit is MP/s, or million cloud pairs per second.
 Speedup is NumKong's speed over the fastest alternative on the same chip, in the same language, on the same operation and input type.
@@ -18,35 +19,33 @@ The `baseline_*` alternatives are the hand-written nalgebra and lapjv loops of `
 
 ### Rust
 
-| NumKong                                                              |         Speed | Speedup | Alternative                                    |        Speed |
-| :------------------------------------------------------------------- | ------------: | ------: | :--------------------------------------------- | -----------: |
-| `numkong::ShapesPackedMatrix::chamfers_on`, _f32 → f64_              |     0.82 MP/s |   9.85× | `baseline_distance`                            |  0.0836 MP/s |
-| `numkong::ShapesPackedMatrix::chamfers_on`, _f16 → f32_              |     1.46 MP/s |   17.5× | `baseline_distance`, _f16 → f64_               |  0.0832 MP/s |
-| `numkong::ShapesPackedMatrix::hausdorffs`, _f32 → f64_               |     0.65 MP/s |   7.83× | `baseline_distance`                            |  0.0835 MP/s |
-| `numkong::ShapesPackedMatrix::hausdorffs`, _f16 → f32_               |     1.08 MP/s |   12.9× | `baseline_distance`, _f16 → f64_               |  0.0837 MP/s |
-| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f32 → f64_ |  0.00268 MP/s |   1.01× | `baseline_wasserstein_procrustes`              | 0.00264 MP/s |
-| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f16 → f32_ |  0.00267 MP/s |   1.02× | `baseline_wasserstein_procrustes`, _f16 → f64_ | 0.00262 MP/s |
-| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f32 → f64_    | 0.000965 MP/s |       – | –                                              |            – |
-| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f16 → f32_    | 0.000903 MP/s |       – | –                                              |            – |
+| NumKong                                                              |        Speed | Speedup | Alternative                                    |        Speed |
+| :------------------------------------------------------------------- | -----------: | ------: | :--------------------------------------------- | -----------: |
+| `numkong::ShapesPackedMatrix::chamfers_on`, _f32 → f64_              |    0.82 MP/s |   8.85× | `baseline_distance`                            |  0.0928 MP/s |
+| `numkong::ShapesPackedMatrix::chamfers_on`, _f16 → f32_              |    1.47 MP/s |   16.4× | `baseline_distance`, _f16 → f64_               |  0.0895 MP/s |
+| `numkong::ShapesPackedMatrix::hausdorffs`, _f32 → f64_               |    0.65 MP/s |   7.14× | `baseline_distance`                            |  0.0913 MP/s |
+| `numkong::ShapesPackedMatrix::hausdorffs`, _f16 → f32_               |    1.06 MP/s |   11.6× | `baseline_distance`, _f16 → f64_               |  0.0913 MP/s |
+| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f32 → f64_ | 0.00741 MP/s |   2.66× | `baseline_wasserstein_procrustes`              | 0.00279 MP/s |
+| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f16 → f32_ | 0.00802 MP/s |   2.88× | `baseline_wasserstein_procrustes`, _f16 → f64_ | 0.00279 MP/s |
+| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f32 → f64_    | 0.00445 MP/s |       – | –                                              |            – |
+| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f16 → f32_    | 0.00473 MP/s |       – | –                                              |            – |
 
-> Measured November 27, 2026.
+> Measured November 30, 2026.
 
 ### Python
 
-Also benchmarked: `ot.gromov.gromov_wasserstein2`.
+| NumKong                                             |        Speed | Speedup | Alternative                                         |         Speed |
+| :-------------------------------------------------- | -----------: | ------: | :-------------------------------------------------- | ------------: |
+| `numkong.chamfers_packed`, _f32 → f64_              |    0.81 MP/s |    227× | `scipy.spatial.cKDTree`                             |  0.00357 MP/s |
+| `numkong.chamfers_packed`, _f16 → f32_              |    1.46 MP/s |    402× | `scipy.spatial.cKDTree`, _f16 → f64_                |  0.00362 MP/s |
+| `numkong.hausdorffs_packed`, _f32 → f64_            |    0.65 MP/s |    177× | `scipy.spatial.cKDTree`                             |  0.00368 MP/s |
+| `numkong.hausdorffs_packed`, _f16 → f32_            |    1.06 MP/s |    285× | `scipy.spatial.cKDTree`, _f16 → f64_                |  0.00371 MP/s |
+| `numkong.wassersteinprocrustes_packed`, _f32 → f64_ | 0.00700 MP/s |   13.0× | `scipy.optimize.linear_sum_assignment`              | 0.000539 MP/s |
+| `numkong.wassersteinprocrustes_packed`, _f16 → f32_ | 0.00780 MP/s |   14.3× | `scipy.optimize.linear_sum_assignment`, _f16 → f64_ | 0.000547 MP/s |
+| `numkong.gromovwassersteins_packed`, _f32 → f64_    | 0.00426 MP/s |   6.33× | `ot.gromov.gromov_wasserstein2`                     | 0.000674 MP/s |
+| `numkong.gromovwassersteins_packed`, _f16 → f32_    | 0.00466 MP/s |   6.66× | `ot.gromov.gromov_wasserstein2`, _f16 → f64_        | 0.000700 MP/s |
 
-| NumKong                                             |         Speed | Speedup | Alternative                                         |         Speed |
-| :-------------------------------------------------- | ------------: | ------: | :-------------------------------------------------- | ------------: |
-| `numkong.chamfers_packed`, _f32 → f64_              |     0.81 MP/s |    229× | `scipy.spatial.cKDTree`                             |  0.00354 MP/s |
-| `numkong.chamfers_packed`, _f16 → f32_              |     1.44 MP/s |    411× | `scipy.spatial.cKDTree`, _f16 → f64_                |  0.00349 MP/s |
-| `numkong.hausdorffs_packed`, _f32 → f64_            |     0.66 MP/s |    172× | `scipy.spatial.cKDTree`                             |  0.00382 MP/s |
-| `numkong.hausdorffs_packed`, _f16 → f32_            |     1.07 MP/s |    289× | `scipy.spatial.cKDTree`, _f16 → f64_                |  0.00370 MP/s |
-| `numkong.wassersteinprocrustes_packed`, _f32 → f64_ |  0.00263 MP/s |   4.90× | `scipy.optimize.linear_sum_assignment`              | 0.000537 MP/s |
-| `numkong.wassersteinprocrustes_packed`, _f16 → f32_ |  0.00266 MP/s |   4.82× | `scipy.optimize.linear_sum_assignment`, _f16 → f64_ | 0.000553 MP/s |
-| `numkong.gromovwassersteins_packed`, _f32 → f64_    | 0.000944 MP/s |       – | –                                                   |             – |
-| `numkong.gromovwassersteins_packed`, _f16 → f32_    | 0.000986 MP/s |       – | –                                                   |             – |
-
-> Measured November 27, 2026.
+> Measured November 30, 2026.
 
 ## AWS Graviton4
 
@@ -115,6 +114,38 @@ Also benchmarked: `ot.gromov.gromov_wasserstein2`.
 | `numkong.gromovwassersteins_packed`, _f16 → f32_    | 0.00147 MP/s |       – | –                                                   |            – |
 
 > Measured November 27, 2026.
+
+## 188× Nvidia SM120
+
+### Rust
+
+| NumKong                                                              |     Speed | Speedup | Alternative | Speed |
+| :------------------------------------------------------------------- | --------: | ------: | :---------- | ----: |
+| `numkong::ShapesPackedMatrix::chamfers_on`, _f32 → f64_              | 8.55 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::chamfers_on`, _f16 → f32_              |  288 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::hausdorffs_on`, _f32 → f64_            | 9.68 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::hausdorffs_on`, _f16 → f32_            |  389 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f32 → f64_ | 0.23 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::wassersteinprocrustes_on`, _f16 → f32_ | 1.17 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f32 → f64_    | 0.17 MP/s |       – | –           |     – |
+| `numkong::ShapesPackedMatrix::gromovwassersteins_on`, _f16 → f32_    | 0.53 MP/s |       – | –           |     – |
+
+> Measured November 30, 2026.
+
+### Python
+
+| NumKong                                             |     Speed | Speedup | Alternative | Speed |
+| :-------------------------------------------------- | --------: | ------: | :---------- | ----: |
+| `numkong.chamfers_packed`, _f32 → f64_              | 8.59 MP/s |       – | –           |     – |
+| `numkong.chamfers_packed`, _f16 → f32_              |  288 MP/s |       – | –           |     – |
+| `numkong.hausdorffs_packed`, _f32 → f64_            | 9.68 MP/s |       – | –           |     – |
+| `numkong.hausdorffs_packed`, _f16 → f32_            |  388 MP/s |       – | –           |     – |
+| `numkong.wassersteinprocrustes_packed`, _f32 → f64_ | 0.23 MP/s |       – | –           |     – |
+| `numkong.wassersteinprocrustes_packed`, _f16 → f32_ | 1.16 MP/s |       – | –           |     – |
+| `numkong.gromovwassersteins_packed`, _f32 → f64_    | 0.17 MP/s |       – | –           |     – |
+| `numkong.gromovwassersteins_packed`, _f16 → f32_    | 0.53 MP/s |       – | –           |     – |
+
+> Measured November 30, 2026.
 
 ## Run It
 

@@ -320,29 +320,30 @@ In Rust:
 
 ```text
 NumKong:
-numkong::ShapesPackedMatrix::chamfers_on f32 → f64              ██████████████ 0.8227 MP/s
-numkong::ShapesPackedMatrix::hausdorffs f32 → f64               ███████████▏   0.6538 MP/s
-numkong::ShapesPackedMatrix::wassersteinprocrustes_on f32 → f64                0.0027 MP/s
-numkong::ShapesPackedMatrix::gromovwassersteins_on f32 → f64                   0.0010 MP/s
+numkong::ShapesPackedMatrix::chamfers_on f32 → f64              ██████████████ 0.8206 MP/s
+numkong::ShapesPackedMatrix::hausdorffs f32 → f64               ███████████    0.6521 MP/s
+numkong::ShapesPackedMatrix::wassersteinprocrustes_on f32 → f64 ▏              0.0074 MP/s
+numkong::ShapesPackedMatrix::gromovwassersteins_on f32 → f64                   0.0045 MP/s
 
 Alternatives:
-baseline_distance chamfers f32 → f64                            █▍             0.0836 MP/s
-baseline_distance hausdorffs f32 → f64                          █▍             0.0835 MP/s
-baseline_wasserstein_procrustes f32 → f64                                      0.0026 MP/s
+baseline_distance chamfers f32 → f64                            █▌             0.0928 MP/s
+baseline_distance hausdorffs f32 → f64                          █▌             0.0913 MP/s
+baseline_wasserstein_procrustes f32 → f64                                      0.0028 MP/s
 ```
 
 Compared to Python and its alternatives:
 
 ```text
 NumKong:
-numkong.chamfers_packed f32 → f64              ███████████████████████████████ 0.8109 MP/s
-numkong.hausdorffs_packed f32 → f64            █████████████████████████▏      0.6592 MP/s
-numkong.wassersteinprocrustes_packed f32 → f64                                 0.0026 MP/s
-numkong.gromovwassersteins_packed f32 → f64                                    0.0009 MP/s
+numkong.chamfers_packed f32 → f64              ███████████████████████████████ 0.8114 MP/s
+numkong.hausdorffs_packed f32 → f64            ████████████████████████▊       0.6503 MP/s
+numkong.wassersteinprocrustes_packed f32 → f64 ▎                               0.0070 MP/s
+numkong.gromovwassersteins_packed f32 → f64    ▏                               0.0043 MP/s
 
 Alternatives:
-scipy.spatial.cKDTree hausdorffs f32 → f64     ▏                               0.0038 MP/s
-scipy.spatial.cKDTree chamfers f32 → f64       ▏                               0.0035 MP/s
+scipy.spatial.cKDTree hausdorffs f32 → f64     ▏                               0.0037 MP/s
+scipy.spatial.cKDTree chamfers f32 → f64       ▏                               0.0036 MP/s
+ot.gromov.gromov_wasserstein2 f32 → f64                                        0.0007 MP/s
 scipy.optimize.linear_sum_assignment f32 → f64                                 0.0005 MP/s
 ```
 
