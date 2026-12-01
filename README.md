@@ -338,12 +338,12 @@ NumKong:
 numkong.chamfers_packed f32 → f64              ███████████████████████████████ 0.8114 MP/s
 numkong.hausdorffs_packed f32 → f64            ████████████████████████▊       0.6503 MP/s
 numkong.wassersteinprocrustes_packed f32 → f64 ▎                               0.0070 MP/s
-numkong.gromovwassersteins_packed f32 → f64    ▏                               0.0043 MP/s
+numkong.gromovwassersteins_packed f32 → f64    ▏                               0.0039 MP/s
 
 Alternatives:
 scipy.spatial.cKDTree hausdorffs f32 → f64     ▏                               0.0037 MP/s
 scipy.spatial.cKDTree chamfers f32 → f64       ▏                               0.0036 MP/s
-ot.gromov.gromov_wasserstein2 f32 → f64                                        0.0007 MP/s
+ot.gromov.gromov_wasserstein2 f32 → f64                                        0.0003 MP/s
 scipy.optimize.linear_sum_assignment f32 → f64                                 0.0005 MP/s
 ```
 

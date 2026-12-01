@@ -219,12 +219,9 @@ def build_candidates(dtype_str: str, points: int, threads: int, rng: np.random.G
         radii = np.add.outer(np.asarray(row_pack.max_radii), np.asarray(column_pack.max_radii))
         # Both losses are Σᵢⱼₖₗ (Dxᵢₖ − Dyⱼₗ)² Pᵢⱼ Pₖₗ, so NumKong's gap tolerance is POT's tol_abs as is
         tolerances = radii**2 * transport_tolerance(2 * points)
-        starts = {
-            (row, column): gromov_starts(row_frames[row], column_frames[column])
-            for row, column in np.ndindex(len(rows), len(columns))
-        }
 
         def pot_loss(row: int, column: int) -> float:
+            # POT builds NumKong's three starts in the timed call, as NumKong's own call does
             return min(
                 ot.gromov.gromov_wasserstein2(
                     row_distances[row],
@@ -236,7 +233,7 @@ def build_candidates(dtype_str: str, points: int, threads: int, rng: np.random.G
                     tol_rel=0,
                     tol_abs=tolerances[row, column],
                 )
-                for start in starts[row, column]
+                for start in gromov_starts(row_frames[row], column_frames[column])
             )
 
         # NumKong reports ½√loss, which packing moves by up to both clouds' point moves
