@@ -135,6 +135,48 @@ Also benchmarked: `baseline_moments`, `baseline_minmax`, `baseline_row_norms_flo
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+Also benchmarked: `baseline_moments`, `baseline_minmax`, `baseline_row_norms_float`.
+
+| NumKong                                                |     Speed | Speedup | Alternative                                |     Speed |
+| :----------------------------------------------------- | --------: | ------: | :----------------------------------------- | --------: |
+| `numkong::ReduceMoments::reduce_moments`, _f32 → f64_  | 40.9 GB/s |   0.78× | `ndarray::sum → ndarray::dot`, _f32 → f32_ | 52.7 GB/s |
+| `numkong::ReduceMoments::reduce_moments`, _f64 → f64_  | 20.5 GB/s |   0.25× | `ndarray::sum → ndarray::dot`              | 81.3 GB/s |
+| `numkong::ReduceMoments::reduce_moments`, _u8 → u64_   | 37.3 GB/s |   2.88× | `RunBaseline::run`                         | 12.9 GB/s |
+| `numkong::ReduceMoments::reduce_moments`, _bf16 → f32_ | 18.0 GB/s |       – | –                                          |         – |
+| `numkong::ReduceMinMax::reduce_minmax`, _f32 → f32_    | 28.2 GB/s |   0.94× | `polars::ChunkedArray::min/max`            | 30.0 GB/s |
+| `numkong::ReduceMinMax::reduce_minmax`, _f64 → f64_    | 28.5 GB/s |   0.82× | `polars::ChunkedArray::min/max`            | 34.7 GB/s |
+| `numkong::ReduceMinMax::reduce_minmax`, _u8 → u8_      | 31.8 GB/s |   1.89× | `argminmax::ArgMinMax`                     | 16.8 GB/s |
+| `numkong::ReduceMinMax::reduce_minmax`, _bf16 → bf16_  | 19.0 GB/s |       – | –                                          |         – |
+| `numkong::MomentsOps::norm_axis_into`, _f32 → f64_     | 32.5 GB/s |   0.64× | `ndarray::dot`, _f32 → f32_                | 50.9 GB/s |
+| `numkong::MomentsOps::norm_axis_into`, _f64 → f64_     | 14.5 GB/s |   0.36× | `ndarray::dot`                             | 40.8 GB/s |
+| `numkong::MomentsOps::norm_axis_into`, _bf16 → f64_    | 17.1 GB/s |   24.7× | `bench_row_norms_mini`, _bf16 → f32_       | 0.69 GB/s |
+| `numkong::MomentsOps::norm_axis_into`, _f16 → f64_     | 18.1 GB/s |   30.8× | `bench_row_norms_mini`, _f16 → f32_        | 0.59 GB/s |
+
+> Measured December 11, 2026.
+
+### Python
+
+| NumKong                         |     Speed | Speedup | Alternative                      |     Speed |
+| :------------------------------ | --------: | ------: | :------------------------------- | --------: |
+| `numkong.sum`, _f32 → f64_      | 29.5 GB/s |   4.26× | `numpy.sum`, _f32 → f32_         | 6.94 GB/s |
+| `numkong.sum`, _f64 → f64_      | 18.9 GB/s |   1.39× | `numpy.sum`                      | 13.6 GB/s |
+| `numkong.sum`, _i8 → i64_       | 12.5 GB/s |   10.9× | `numpy.sum`                      | 1.15 GB/s |
+| `numkong.sum`, _u8 → u64_       | 13.8 GB/s |   11.8× | `numpy.sum`                      | 1.17 GB/s |
+| `numkong.sum`, _bf16 → f32_     | 12.3 GB/s |       – | –                                |         – |
+| `numkong.minmax`, _f32 → f32_   | 19.1 GB/s |   3.58× | `numpy.argmin → numpy.argmax`    | 5.35 GB/s |
+| `numkong.minmax`, _f64 → f64_   | 22.9 GB/s |   2.65× | `numpy.argmin → numpy.argmax`    | 8.63 GB/s |
+| `numkong.minmax`, _u8 → u8_     | 12.3 GB/s |   7.79× | `numpy.argmin → numpy.argmax`    | 1.58 GB/s |
+| `numkong.minmax`, _bf16 → bf16_ | 10.9 GB/s |       – | –                                |         – |
+| `numkong.norm`, _f32 → f64_     | 33.6 GB/s |   2.72× | `numpy.linalg.norm`, _f32 → f32_ | 12.4 GB/s |
+| `numkong.norm`, _f64 → f64_     | 15.2 GB/s |   1.69× | `numpy.linalg.norm`              | 9.00 GB/s |
+| `numkong.norm`, _bf16 → f64_    | 14.0 GB/s |       – | –                                |         – |
+
+> Measured December 11, 2026.
+
 ## Run It
 
 ### Rust

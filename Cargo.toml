@@ -17,10 +17,10 @@ path = "numwars.rs"
 
 [dependencies]
 criterion = {version = "0.8", default-features = false}
-forkunion = {version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", optional = true}
+forkunion = {version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", rev = "77e367475a12d8895ffcbd73e2ec63fde7ad4eb7", optional = true}
 half = {version = "2.4", optional = true}
 num-traits = {version = "0.2", optional = true}
-numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", rev = "e00a0f8089a90170db1ea8ae5d54c75aee247c10", default-features = false, features = ["std"]}
+numkong = {version = "8.0.0-rc.1", git = "https://github.com/ashvardanian/NumKong", rev = "de20ea8b63476a5e701fd4f266bcf6405bd7edb1", default-features = false, features = ["std"]}
 rand = {version = "0.10", optional = true}
 regex = "1.11"
 

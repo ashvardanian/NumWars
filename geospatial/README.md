@@ -95,6 +95,34 @@ Also benchmarked: `sklearn.metrics.pairwise.haversine_distances`.
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+Also benchmarked: `baseline_haversine`, `geo::Geodesic`, `ndarray_sqeuclideans3d`.
+
+| NumKong                                                    |      Speed | Speedup | Alternative              |      Speed |
+| :--------------------------------------------------------- | ---------: | ------: | :----------------------- | ---------: |
+| `numkong::HaversinesPackedMatrix::haversines`, _f64 → f64_ |   328 MP/s |   10.9× | `geo::Haversine`         |  30.0 MP/s |
+| `numkong::VincentysPackedMatrix::vincentys`, _f64 → f64_   |  18.5 MP/s |   4.17× | `baseline_vincenty`      |  4.45 MP/s |
+| `numkong::SqEuclideans3D::sqeuclideans3d`, _i32 → u64_     | 4,326 MP/s |   2.33× | `baseline_sqeuclidean3d` | 1,860 MP/s |
+| `numkong::SqEuclideans3D::sqeuclideans3d`, _f64 → f64_     | 1,424 MP/s |   0.94× | `baseline_sqeuclidean3d` | 1,510 MP/s |
+
+> Measured December 11, 2026.
+
+### Python
+
+Also benchmarked: `sklearn.metrics.pairwise.haversine_distances`.
+
+| NumKong                                  |      Speed | Speedup | Alternative                                 |      Speed |
+| :--------------------------------------- | ---------: | ------: | :------------------------------------------ | ---------: |
+| `numkong.haversines_packed`, _f64 → f64_ |   319 MP/s |   8.40× | `numpy_haversines`                          |  38.0 MP/s |
+| `numkong.vincentys_packed`, _f64 → f64_  |  18.5 MP/s |   11.0× | `pyproj.Geod.inv`                           |  1.68 MP/s |
+| `numkong.sqeuclideans3d`, _i32 → u64_    | 4,439 MP/s |   4.20× | `scipy.spatial.distance.cdist`, _i32 → f64_ | 1,057 MP/s |
+| `numkong.sqeuclideans3d`, _f64 → f64_    | 1,470 MP/s |   1.38× | `scipy.spatial.distance.cdist`              | 1,062 MP/s |
+
+> Measured December 11, 2026.
+
 ## Run It
 
 ### Rust

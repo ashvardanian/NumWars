@@ -260,6 +260,90 @@ Also benchmarked: `cblas_sdot`, `cblas_ddot`, `nalgebra::norm`, `ndarray::norm`,
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+Also benchmarked: `cblas_ddot`, `nalgebra::norm_squared`, `ndarray_stats::kl_divergence`, `ndarray::norm`.
+
+| NumKong                                                  |      Speed | Speedup | Alternative                             |      Speed |
+| :------------------------------------------------------- | ---------: | ------: | :-------------------------------------- | ---------: |
+| `numkong::Dot::dot`, _f32 → f64_                         | 5.30 GSO/s |   0.15× | `cblas_sdot`, _f32 → f32_               | 36.4 GSO/s |
+| `numkong::Dot::dot`, _f64 → f64_                         | 4.18 GSO/s |   0.21× | `nalgebra::dot`                         | 20.1 GSO/s |
+| `numkong::Dot::dot`, _i8 → i32_                          | 43.7 GSO/s |   2.21× | `baseline_dot`                          | 19.8 GSO/s |
+| `numkong::Dot::dot`, _u8 → u32_                          | 46.1 GSO/s |   2.37× | `baseline_dot`                          | 19.5 GSO/s |
+| `numkong::Dot::dot`, _f16 → f32_                         | 9.89 GSO/s |   52.9× | `baseline_dot`                          | 0.19 GSO/s |
+| `numkong::Dot::dot`, _bf16 → f32_                        | 12.7 GSO/s |   30.0× | `baseline_dot`                          | 0.42 GSO/s |
+| `numkong::Dot::dot`, _e4m3 → f32_                        | 4.09 GSO/s |   13.2× | `baseline_dot`                          | 0.31 GSO/s |
+| `numkong::Dot::dot`, _e5m2 → f32_                        | 15.5 GSO/s |   36.9× | `baseline_dot`                          | 0.42 GSO/s |
+| `numkong::Dot::dot`, _e2m3 → f32_                        | 23.8 GSO/s |   57.5× | `baseline_dot`                          | 0.41 GSO/s |
+| `numkong::Dot::dot`, _e3m2 → f32_                        | 13.3 GSO/s |   32.2× | `baseline_dot`                          | 0.41 GSO/s |
+| `numkong::Angular::angular`, _f32 → f64_                 | 5.23 GSO/s |   1.75× | `baseline_angular`, _f32 → f32_         | 2.98 GSO/s |
+| `numkong::Angular::angular`, _f64 → f64_                 | 1.66 GSO/s |   0.55× | `baseline_angular`                      | 3.02 GSO/s |
+| `numkong::Angular::angular`, _i8 → f32_                  | 31.4 GSO/s |   5.52× | `baseline_angular`                      | 5.70 GSO/s |
+| `numkong::Angular::angular`, _u8 → f32_                  | 31.4 GSO/s |   3.87× | `baseline_angular`                      | 8.11 GSO/s |
+| `numkong::Angular::angular`, _f16 → f32_                 | 8.66 GSO/s |   41.7× | `baseline_angular`                      | 0.21 GSO/s |
+| `numkong::Angular::angular`, _bf16 → f32_                | 9.41 GSO/s |   23.4× | `baseline_angular`                      | 0.40 GSO/s |
+| `numkong::Angular::angular`, _e4m3 → f32_                | 3.61 GSO/s |   12.1× | `baseline_angular`                      | 0.30 GSO/s |
+| `numkong::Angular::angular`, _e5m2 → f32_                | 8.50 GSO/s |   21.6× | `baseline_angular`                      | 0.39 GSO/s |
+| `numkong::Angular::angular`, _e2m3 → f32_                | 20.7 GSO/s |   52.4× | `baseline_angular`                      | 0.39 GSO/s |
+| `numkong::Angular::angular`, _e3m2 → f32_                | 11.3 GSO/s |   28.6× | `baseline_angular`                      | 0.40 GSO/s |
+| `numkong::Euclidean::euclidean`, _f32 → f64_             | 4.43 GSO/s |   0.37× | `nalgebra::norm`, _f32 → f32_           | 11.9 GSO/s |
+| `numkong::Euclidean::euclidean`, _f64 → f64_             | 4.22 GSO/s |   0.47× | `baseline_euclidean`                    | 8.89 GSO/s |
+| `numkong::Euclidean::euclidean`, _i8 → f32_              | 33.7 GSO/s |   4.81× | `baseline_euclidean`                    | 7.01 GSO/s |
+| `numkong::Euclidean::euclidean`, _u8 → f32_              | 33.2 GSO/s |   4.70× | `baseline_euclidean`                    | 7.06 GSO/s |
+| `numkong::Euclidean::euclidean`, _f16 → f32_             | 9.47 GSO/s |   48.2× | `baseline_euclidean`                    | 0.20 GSO/s |
+| `numkong::Euclidean::euclidean`, _bf16 → f32_            | 10.7 GSO/s |   25.8× | `baseline_euclidean`                    | 0.41 GSO/s |
+| `numkong::Euclidean::euclidean`, _e4m3 → f32_            | 3.78 GSO/s |   12.5× | `baseline_euclidean`                    | 0.30 GSO/s |
+| `numkong::Euclidean::euclidean`, _e5m2 → f32_            | 13.4 GSO/s |   32.4× | `baseline_euclidean`                    | 0.41 GSO/s |
+| `numkong::Euclidean::euclidean`, _e2m3 → f32_            | 20.9 GSO/s |   51.2× | `baseline_euclidean`                    | 0.41 GSO/s |
+| `numkong::Euclidean::euclidean`, _e3m2 → f32_            | 11.1 GSO/s |   27.2× | `baseline_euclidean`                    | 0.41 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _f32 → f64_           | 4.49 GSO/s |   0.34× | `ndarray::dot`, _f32 → f32_             | 13.1 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _f64 → f64_           | 4.28 GSO/s |   0.47× | `baseline_sqeuclidean`                  | 9.09 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _i8 → u32_            | 34.3 GSO/s |   4.87× | `baseline_sqeuclidean`                  | 7.05 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _u8 → u32_            | 33.6 GSO/s |   4.77× | `baseline_sqeuclidean`                  | 7.05 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _f16 → f32_           | 9.66 GSO/s |   48.9× | `baseline_sqeuclidean`                  | 0.20 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _bf16 → f32_          | 10.9 GSO/s |   26.3× | `baseline_sqeuclidean`                  | 0.41 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _e4m3 → f32_          | 3.82 GSO/s |   12.5× | `baseline_sqeuclidean`                  | 0.31 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _e5m2 → f32_          | 13.4 GSO/s |   32.8× | `baseline_sqeuclidean`                  | 0.41 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _e2m3 → f32_          | 21.1 GSO/s |   51.5× | `baseline_sqeuclidean`                  | 0.41 GSO/s |
+| `numkong::Euclidean::sqeuclidean`, _e3m2 → f32_          | 11.1 GSO/s |   27.2× | `baseline_sqeuclidean`                  | 0.41 GSO/s |
+| `numkong::Hamming::hamming`, _u1 → u32_                  |  212 GSO/s |   3.42× | `baseline_hamming_u1x8`                 | 62.1 GSO/s |
+| `numkong::Jaccard::jaccard`, _u1 → f32_                  |  136 GSO/s |   4.47× | `baseline_jaccard_u1x8`                 | 30.4 GSO/s |
+| `numkong::KullbackLeibler::kullbackleibler`, _f32 → f64_ | 2.70 GSO/s |   5.47× | `baseline_kullbackleibler`, _f32 → f32_ | 0.49 GSO/s |
+| `numkong::KullbackLeibler::kullbackleibler`, _f64 → f64_ | 0.60 GSO/s |   1.76× | `baseline_kullbackleibler`              | 0.34 GSO/s |
+| `numkong::JensenShannon::jensenshannon`, _f32 → f64_     | 1.48 GSO/s |   6.79× | `baseline_jensenshannon`, _f32 → f32_   | 0.22 GSO/s |
+| `numkong::JensenShannon::jensenshannon`, _f64 → f64_     | 0.33 GSO/s |   2.11× | `baseline_jensenshannon`                | 0.15 GSO/s |
+
+> Measured December 11, 2026.
+
+### Python
+
+| NumKong                             |      Speed | Speedup | Alternative              |      Speed |
+| :---------------------------------- | ---------: | ------: | :----------------------- | ---------: |
+| `numkong.dot`, _f32 → f64_          | 3.34 GSO/s |   0.80× | `numpy.dot`, _f32 → f32_ | 4.15 GSO/s |
+| `numkong.dot`, _f64 → f64_          | 3.02 GSO/s |   0.83× | `numpy.dot`              | 3.64 GSO/s |
+| `numkong.dot`, _i8 → f64_           | 7.30 GSO/s |       – | –                        |          – |
+| `numkong.dot`, _u8 → f64_           | 7.09 GSO/s |       – | –                        |          – |
+| `numkong.dot`, _bf16 → f64_         | 0.53 GSO/s |       – | –                        |          – |
+| `numkong.angular`, _f32 → f64_      | 3.31 GSO/s |       – | –                        |          – |
+| `numkong.angular`, _f64 → f64_      | 1.39 GSO/s |       – | –                        |          – |
+| `numkong.angular`, _i8 → f64_       | 7.16 GSO/s |       – | –                        |          – |
+| `numkong.angular`, _u8 → f64_       | 7.15 GSO/s |       – | –                        |          – |
+| `numkong.angular`, _bf16 → f64_     | 0.54 GSO/s |       – | –                        |          – |
+| `numkong.euclidean`, _f32 → f64_    | 2.90 GSO/s |       – | –                        |          – |
+| `numkong.euclidean`, _f64 → f64_    | 2.81 GSO/s |       – | –                        |          – |
+| `numkong.euclidean`, _i8 → f64_     | 7.22 GSO/s |       – | –                        |          – |
+| `numkong.euclidean`, _u8 → f64_     | 7.17 GSO/s |       – | –                        |          – |
+| `numkong.euclidean`, _bf16 → f64_   | 0.53 GSO/s |       – | –                        |          – |
+| `numkong.sqeuclidean`, _f32 → f64_  | 2.89 GSO/s |       – | –                        |          – |
+| `numkong.sqeuclidean`, _f64 → f64_  | 2.79 GSO/s |       – | –                        |          – |
+| `numkong.sqeuclidean`, _i8 → f64_   | 7.12 GSO/s |       – | –                        |          – |
+| `numkong.sqeuclidean`, _u8 → f64_   | 6.88 GSO/s |       – | –                        |          – |
+| `numkong.sqeuclidean`, _bf16 → f64_ | 0.52 GSO/s |       – | –                        |          – |
+
+> Measured December 11, 2026.
+
 ## Run It
 
 ### Rust

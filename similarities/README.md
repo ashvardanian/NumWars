@@ -192,6 +192,66 @@ Also benchmarked: `nalgebra::gemm`.
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+Also benchmarked: `nalgebra::gemm`.
+
+| NumKong                                                    |      Speed | Speedup | Alternative                                             |      Speed |
+| :--------------------------------------------------------- | ---------: | ------: | :------------------------------------------------------ | ---------: |
+| `numkong::Tensor::angulars_packed_into`, _f32 → f64_       | 24.9 GSO/s |   0.35× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 70.3 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _f64 → f64_       | 4.97 GSO/s |   0.14× | `ndarray::linalg::general_mat_mul`                      | 36.4 GSO/s |
+| `numkong::Tensor::angulars_packed_into`, _i8 → f32_        |  182 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _u8 → f32_        |  188 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_packed_into`, _bf16 → f32_      | 40.5 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _f32 → f64_    | 16.5 GSO/s |   0.44× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 37.3 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _f64 → f64_    | 4.92 GSO/s |   0.26× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 18.9 GSO/s |
+| `numkong::Tensor::angulars_symmetric_into`, _i8 → f32_     |  116 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _u8 → f32_     |  118 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::angulars_symmetric_into`, _bf16 → f32_   | 51.3 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _f32 → f64_     | 25.2 GSO/s |   0.35× | `ndarray::linalg::general_mat_mul`, _f32 → f32_         | 71.4 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _f64 → f64_     | 4.96 GSO/s |   0.14× | `ndarray::linalg::general_mat_mul`                      | 36.2 GSO/s |
+| `numkong::Tensor::euclideans_packed_into`, _i8 → f32_      |  194 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _u8 → f32_      |  195 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_packed_into`, _bf16 → f32_    | 41.3 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _f32 → f64_  | 16.8 GSO/s |   0.45× | `ndarray::linalg::general_mat_mul`, _f32 → f32_, A × Aᵀ | 37.4 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _f64 → f64_  | 4.95 GSO/s |   0.26× | `ndarray::linalg::general_mat_mul`, A × Aᵀ              | 18.7 GSO/s |
+| `numkong::Tensor::euclideans_symmetric_into`, _i8 → f32_   |  120 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _u8 → f32_   |  122 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::euclideans_symmetric_into`, _bf16 → f32_ | 52.5 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_packed_into`, _u1 → u32_        |  305 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::hammings_symmetric_into`, _u1 → u32_     |  272 GSO/s |   0.92× | `baseline_hammings_symmetric`                           |  296 GSO/s |
+| `numkong::Tensor::jaccards_packed_into`, _u1 → f32_        |  300 GSO/s |       – | –                                                       |          – |
+| `numkong::Tensor::jaccards_symmetric_into`, _u1 → f32_     |  250 GSO/s |   1.55× | `baseline_jaccards_symmetric`                           |  161 GSO/s |
+
+> Measured December 11, 2026.
+
+### Python
+
+| NumKong                                      |      Speed | Speedup | Alternative                                           |      Speed |
+| :------------------------------------------- | ---------: | ------: | :---------------------------------------------------- | ---------: |
+| `numkong.angulars_packed`, _i8 → f32_        |  176 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_packed`, _u8 → f32_        |  184 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_packed`, _bf16 → f32_      | 37.7 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_packed`, _f32 → f64_       | 18.5 GSO/s |   4.73× | `scipy.spatial.distance.cdist`, cosine                | 3.91 GSO/s |
+| `numkong.angulars_symmetric`, _i8 → f32_     |  102 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_symmetric`, _u8 → f32_     |  104 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_symmetric`, _bf16 → f32_   | 40.5 GSO/s |       – | –                                                     |          – |
+| `numkong.angulars_symmetric`, _f32 → f64_    | 15.2 GSO/s |   3.36× | `scipy.spatial.distance.pdist`, cosine                | 4.53 GSO/s |
+| `numkong.euclideans_packed`, _i8 → f32_      |  186 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_packed`, _u8 → f32_      |  194 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_packed`, _bf16 → f32_    | 38.3 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_packed`, _f32 → f64_     | 18.6 GSO/s |   4.41× | `scipy.spatial.distance.cdist`, euclidean             | 4.22 GSO/s |
+| `numkong.euclideans_symmetric`, _i8 → f32_   |  106 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_symmetric`, _u8 → f32_   |  107 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_symmetric`, _bf16 → f32_ | 41.3 GSO/s |       – | –                                                     |          – |
+| `numkong.euclideans_symmetric`, _f32 → f64_  | 15.2 GSO/s |   3.34× | `scipy.spatial.distance.pdist`, euclidean             | 4.55 GSO/s |
+| `numkong.hammings_symmetric`, _u1 → u32_     |  257 GSO/s |   52.5× | `scipy.spatial.distance.pdist`, hamming, _bool → f64_ | 4.90 GSO/s |
+| `numkong.jaccards_symmetric`, _u1 → f32_     |  255 GSO/s |    284× | `scipy.spatial.distance.pdist`, jaccard, _bool → f64_ | 0.90 GSO/s |
+
+> Measured December 11, 2026.
+
 ## 188× Nvidia SM120
 
 ### Rust

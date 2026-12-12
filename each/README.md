@@ -152,6 +152,54 @@ Also benchmarked: `baseline_sum`, `baseline_scale`, `nalgebra::zip_apply`, `base
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+Also benchmarked: `nalgebra::add_to`, `nalgebra::cmpy`, `nalgebra::zip_apply`, `baseline_fma`.
+
+| NumKong                                         |     Speed | Speedup | Alternative              |     Speed |
+| :---------------------------------------------- | --------: | ------: | :----------------------- | --------: |
+| `numkong::EachSum::each_sum`, _f32 → f32_       |  139 GB/s |   0.50× | `ndarray::Zip::for_each` |  280 GB/s |
+| `numkong::EachSum::each_sum`, _f64 → f64_       |  144 GB/s |   0.62× | `baseline_sum`           |  234 GB/s |
+| `numkong::EachSum::each_sum`, _f16 → f16_       | 59.0 GB/s |       – | –                        |         – |
+| `numkong::EachSum::each_sum`, _bf16 → bf16_     | 24.5 GB/s |       – | –                        |         – |
+| `numkong::EachSum::each_sum`, _i8 → i8_         |  131 GB/s |   3.43× | `baseline_sum_i8`        | 38.2 GB/s |
+| `numkong::EachScale::each_scale`, _f32 → f32_   | 84.8 GB/s |   0.62× | `baseline_scale`         |  138 GB/s |
+| `numkong::EachScale::each_scale`, _f64 → f64_   | 91.9 GB/s |   0.58× | `ndarray::Zip::for_each` |  159 GB/s |
+| `numkong::EachScale::each_scale`, _f16 → f16_   | 34.1 GB/s |       – | –                        |         – |
+| `numkong::EachScale::each_scale`, _bf16 → bf16_ | 13.5 GB/s |       – | –                        |         – |
+| `numkong::EachScale::each_scale`, _i8 → i8_     | 8.80 GB/s |   1.06× | `baseline_scale_i8`      | 8.32 GB/s |
+| `numkong::EachFma::each_fma`, _f32 → f32_       |  178 GB/s |   0.80× | `ndarray::Zip::for_each` |  222 GB/s |
+| `numkong::EachFma::each_fma`, _f64 → f64_       |  110 GB/s |   0.82× | `ndarray::Zip::for_each` |  134 GB/s |
+| `numkong::EachFma::each_fma`, _f16 → f16_       | 62.7 GB/s |       – | –                        |         – |
+| `numkong::EachFma::each_fma`, _bf16 → bf16_     | 27.8 GB/s |       – | –                        |         – |
+| `numkong::EachFma::each_fma`, _i8 → i8_         | 18.1 GB/s |   1.03× | `baseline_fma_i8`        | 17.5 GB/s |
+
+> Measured December 11, 2026.
+
+### Python
+
+| NumKong                        |     Speed | Speedup | Alternative                  |     Speed |
+| :----------------------------- | --------: | ------: | :--------------------------- | --------: |
+| `numkong.add`, _f32 → f32_     | 45.6 GB/s |   0.70× | `numpy.add`                  | 65.2 GB/s |
+| `numkong.add`, _f64 → f64_     | 61.4 GB/s |   1.47× | `numpy.add`                  | 41.9 GB/s |
+| `numkong.add`, _f16 → f16_     | 22.0 GB/s |   13.2× | `numpy.add`                  | 1.67 GB/s |
+| `numkong.add`, _bf16 → bf16_   | 2.64 GB/s |       – | –                            |         – |
+| `numkong.add`, _i8 → i8_       | 14.1 GB/s |   0.67× | `numpy.add`                  | 21.0 GB/s |
+| `numkong.scale`, _f32 → f32_   | 42.8 GB/s |   3.40× | `numpy.multiply → numpy.add` | 12.6 GB/s |
+| `numkong.scale`, _f64 → f64_   | 58.5 GB/s |   2.56× | `numpy.multiply → numpy.add` | 22.8 GB/s |
+| `numkong.scale`, _f16 → f16_   | 20.1 GB/s |   30.5× | `numpy.multiply → numpy.add` | 0.66 GB/s |
+| `numkong.scale`, _bf16 → bf16_ | 2.58 GB/s |       – | –                            |         – |
+| `numkong.scale`, _i8 → i8_     | 7.69 GB/s |   2.36× | `numpy.multiply → numpy.add` | 3.26 GB/s |
+| `numkong.fma`, _f32 → f32_     | 59.9 GB/s |   4.03× | `numpy.multiply → numpy.add` | 14.9 GB/s |
+| `numkong.fma`, _f64 → f64_     | 75.0 GB/s |   3.30× | `numpy.multiply → numpy.add` | 22.8 GB/s |
+| `numkong.fma`, _f16 → f16_     | 28.2 GB/s |   42.7× | `numpy.multiply → numpy.add` | 0.66 GB/s |
+| `numkong.fma`, _bf16 → bf16_   | 2.75 GB/s |       – | –                            |         – |
+| `numkong.fma`, _i8 → i8_       | 11.2 GB/s |   2.50× | `numpy.multiply → numpy.add` | 4.49 GB/s |
+
+> Measured December 11, 2026.
+
 ## Run It
 
 ### Rust

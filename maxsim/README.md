@@ -73,6 +73,28 @@ NumKong widens its outputs: bf16 and f16 → f32, f32 → f64.
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+| NumKong                                            |      Speed | Speedup | Alternative                                     |     Speed |
+| :------------------------------------------------- | ---------: | ------: | :---------------------------------------------- | --------: |
+| `numkong::MaxSimPackedMatrix::score`, _f32 → f64_  | 91.4 GSO/s |   0.74× | `ndarray::linalg::general_mat_mul`, _f32 → f32_ | 123 GSO/s |
+| `numkong::MaxSimPackedMatrix::score`, _bf16 → f32_ |  150 GSO/s |       – | –                                               |         – |
+| `numkong::MaxSimPackedMatrix::score`, _f16 → f32_  |  137 GSO/s |       – | –                                               |         – |
+
+> Measured December 11, 2026.
+
+### Python
+
+| NumKong                               |      Speed | Speedup | Alternative                 |     Speed |
+| :------------------------------------ | ---------: | ------: | :-------------------------- | --------: |
+| `numkong.maxsim_packed`, _f32 → f64_  | 88.3 GSO/s |   0.61× | `numpy.matmul`, _f32 → f32_ | 145 GSO/s |
+| `numkong.maxsim_packed`, _bf16 → f32_ |  145 GSO/s |       – | –                           |         – |
+| `numkong.maxsim_packed`, _f16 → f32_  |  134 GSO/s |       – | –                           |         – |
+
+> Measured December 11, 2026.
+
 ## Run It
 
 ### Rust

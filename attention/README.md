@@ -100,6 +100,32 @@ Also benchmarked: `numpy.matmul`.
 
 > Measured November 27, 2026.
 
+## Intel Core i9-13950HX
+
+### Rust
+
+| NumKong                                                        |      Speed | Speedup | Alternative                                |      Speed |
+| :------------------------------------------------------------- | ---------: | ------: | :----------------------------------------- | ---------: |
+| `numkong::AttentionPackedMatrix::attention_into`, _bf16 → f32_ | 49.1 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _f16 → f32_  | 1.86 GSO/s |  0.099× | `candle_core::Tensor::matmul`, _f16 → f16_ | 18.8 GSO/s |
+| `numkong::AttentionPackedMatrix::attention_into`, _e4m3 → f32_ | 15.0 GSO/s |       – | –                                          |          – |
+| `numkong::AttentionPackedMatrix::attention_into`, _i8 → f32_   |  160 GSO/s |       – | –                                          |          – |
+
+> Measured December 11, 2026.
+
+### Python
+
+Also benchmarked: `numpy.matmul`.
+
+| NumKong                                  |      Speed | Speedup | Alternative                                                       |     Speed |
+| :--------------------------------------- | ---------: | ------: | :---------------------------------------------------------------- | --------: |
+| `numkong.attention_packed`, _bf16 → f32_ | 51.5 GSO/s |   0.40× | `torch.nn.functional.scaled_dot_product_attention`, _bf16 → bf16_ | 128 GSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 1.97 GSO/s |  0.015× | `torch.nn.functional.scaled_dot_product_attention`, _f16 → f16_   | 130 GSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 14.6 GSO/s |       – | –                                                                 |         – |
+| `numkong.attention_packed`, _i8 → f32_   |  164 GSO/s |       – | –                                                                 |         – |
+
+> Measured December 11, 2026.
+
 ## 188× Nvidia SM120
 
 ### Rust
