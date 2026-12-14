@@ -140,6 +140,7 @@ def benchmark_torch(
         duration = measure_average_duration(
             lambda: F.scaled_dot_product_attention(queries, keys, values),  # timed: SDPA allocates its output
             settings,
+            dtype_str,
         )
     num_operations = attention_operations(kv_length, head_dim, query_count)
     return BenchmarkResult(
@@ -160,16 +161,17 @@ def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: S
     queries = (rng.standard_normal((HEAD_COUNT, query_count, head_dim)) * 0.3).astype(np.float32)
     keys = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
     values = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    scale = 1.0 / np.sqrt(head_dim)
+    scale = np.float32(1 / np.sqrt(head_dim))
 
     def _numpy_attention():
-        scores = np.matmul(queries, keys.transpose(0, 2, 1)) * scale  # timed: NumPy allocates each step
+        scores = np.matmul(queries, keys.transpose(0, 2, 1))  # timed: NumPy allocates each step
+        np.multiply(scores, scale, out=scores, dtype=np.float32)
         scores -= scores.max(axis=-1, keepdims=True)
         weights = np.exp(scores)
         weights /= weights.sum(axis=-1, keepdims=True)
         return np.matmul(weights, values)  # timed: NumPy allocates each step
 
-    duration = measure_average_duration(_numpy_attention, settings)
+    duration = measure_average_duration(_numpy_attention, settings, "f32")
     num_operations = attention_operations(kv_length, head_dim, query_count)
     return BenchmarkResult(
         library="NumPy",
@@ -370,7 +372,7 @@ def benchmark_gpu(
             mismatch = gpu_check(name, found[:leading].cpu().double().numpy(), expected, False, tolerance)
             if mismatch:
                 print(f"✗ {mismatch}")
-            duration = measure_average_duration(one_round, settings)
+            duration = measure_average_duration(one_round, settings, output_dtype)
         results.append(gpu_result(GPU_LIBRARIES[slug], dtype_str, output_dtype, shape, duration, label, mismatch))
     torch.cuda.empty_cache()
     return results
@@ -390,7 +392,7 @@ def benchmark_cupy_gpu(
     queries_host = (rng.standard_normal((HEAD_COUNT, query_count, head_dim)) * 0.3).astype(np.float32)
     keys_host = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
     values_host = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    scale = 1.0 / np.sqrt(head_dim)
+    scale = np.float32(1 / np.sqrt(head_dim))
     leading = min(CHECKED_ROWS, query_count)
     scores = np.matmul(queries_host[:, :leading], keys_host.transpose(0, 2, 1)) * scale
     weights = np.exp(scores - scores.max(axis=-1, keepdims=True))
@@ -399,7 +401,8 @@ def benchmark_cupy_gpu(
         queries, keys, values = (cupy.asarray(array) for array in (queries_host, keys_host, values_host))
 
         def cupy_round():
-            scores = cupy.matmul(queries, keys.transpose(0, 2, 1)) * scale  # timed: CuPy allocates each step
+            scores = cupy.matmul(queries, keys.transpose(0, 2, 1))  # timed: CuPy allocates each step
+            cupy.multiply(scores, scale, out=scores, dtype=cupy.float32)
             scores -= scores.max(axis=-1, keepdims=True)
             weights = cupy.exp(scores)
             weights /= weights.sum(axis=-1, keepdims=True)
@@ -413,7 +416,7 @@ def benchmark_cupy_gpu(
         mismatch = gpu_check(name, found.reshape(leading, -1), expected.reshape(leading, -1), False, GPU_TOLERANCE)
         if mismatch:
             print(f"✗ {mismatch}")
-        duration = measure_average_duration(cupy_round, settings)
+        duration = measure_average_duration(cupy_round, settings, "f32")
         cupy.get_default_memory_pool().free_all_blocks()
     shape = (kv_length, head_dim, query_count)
     return [gpu_result("CuPy", "f32", "f32", shape, duration, device.label, mismatch)]

@@ -292,8 +292,11 @@ def gpu_check(name: str, found: Any, expected: Any, upper_only: bool, tolerance:
 # region: Timing Utilities
 
 
-def measure_average_duration(func: Callable[[], Any], settings: Settings) -> float:
-    """Average seconds per call of `func`, after `settings.warmup` of warm-up, over `settings.time_limit`."""
+def measure_average_duration(func: Callable[[], Any], settings: Settings, output_dtype: str | None = None) -> float:
+    """Average seconds per call of `func`, after `settings.warmup` of warm-up, over `settings.time_limit`,
+    failing first if a call returns another dtype than `output_dtype`, the one its row reports."""
+    if output_dtype is not None and (found := normalize_dtype_name(func().dtype)) != output_dtype:
+        raise SystemExit(f"A round returns {found}, not the {output_dtype} its row reports")
     start = time.perf_counter()
     while (time.perf_counter() - start) < settings.warmup:
         func()
@@ -313,9 +316,9 @@ def measure_average_duration(func: Callable[[], Any], settings: Settings) -> flo
     return sum(durations) / len(durations)
 
 
-def normalize_dtype_name(dtype_like) -> str:
-    """Normalize a NumPy-style dtype string to a short form (e.g. 'float32' -> 'f32')."""
-    text = str(dtype_like).lower()
+def normalize_dtype_name(dtype_like: Any) -> str:
+    """Normalize a NumPy, CuPy or PyTorch dtype to a short form (e.g. 'float32' -> 'f32')."""
+    text = str(dtype_like).lower().removeprefix("torch.")
     mapping = {
         "float64": "f64",
         "float32": "f32",

@@ -344,7 +344,7 @@ def main() -> None:
         for workload, library, output_dtype, func in build_candidates(input_dtype, points, settings.threads, rng):
             if not settings.selects(benchmark_id(workload, library, input_dtype, points)):
                 continue
-            duration = measure_average_duration(func, settings)
+            duration = measure_average_duration(func, settings, output_dtype)
             result = BenchmarkResult(
                 workload=workload,
                 library=library,

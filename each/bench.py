@@ -14,6 +14,7 @@ Or with traditional pip:
 
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -77,6 +78,7 @@ def build_array(elements: int, dtype_str: str, rng: np.random.Generator) -> np.n
 
 
 INPUT_COUNTS = {"add": 2, "scale": 1, "fma": 3}
+ALPHA, BETA = 2.5, 0.5  # scale is ALPHA·a + BETA, FMA is ALPHA·a·b + BETA·c
 
 
 def timed_result(
@@ -105,34 +107,69 @@ def benchmark_numkong(operation: str, elements: int, dtype_str: str, settings: S
         # NumPy has no bfloat16, so NumKong is told what the buffers hold
         funcs = {
             "add": lambda: nk.add(a, b, out=out, a_dtype="bfloat16", b_dtype="bfloat16", out_dtype="bfloat16"),
-            "scale": lambda: nk.scale(a, "bfloat16", alpha=2.5, beta=0.5, out=out),
-            "fma": lambda: nk.fma(a, b, c, "bfloat16", alpha=2.5, beta=0.5, out=out),
+            "scale": lambda: nk.scale(a, "bfloat16", alpha=ALPHA, beta=BETA, out=out),
+            "fma": lambda: nk.fma(a, b, c, "bfloat16", alpha=ALPHA, beta=BETA, out=out),
         }
     else:
         funcs = {
             "add": lambda: nk.add(a, b, out=out),
-            "scale": lambda: nk.scale(a, alpha=2.5, beta=0.5, out=out),
-            "fma": lambda: nk.fma(a, b, c, alpha=2.5, beta=0.5, out=out),
+            "scale": lambda: nk.scale(a, alpha=ALPHA, beta=BETA, out=out),
+            "fma": lambda: nk.fma(a, b, c, alpha=ALPHA, beta=BETA, out=out),
         }
     return timed_result("NumKong", operation, dtype_str, elements, funcs[operation], settings)
+
+
+def numpy_saturating(a: np.ndarray, b: np.ndarray, c: np.ndarray, out: np.ndarray) -> dict[str, Callable[[], None]]:
+    """NumPy's add, scale and FMA of 8-bit integers into `out` as NumKong computes them: sums in I16, scale
+    and FMA in F32, each clipped to the range of `out` and rounded half to even."""
+    limits = np.iinfo(out.dtype)
+    sums = np.empty(a.shape, np.int16)
+    product, addend = np.empty(a.shape, np.float32), np.empty(a.shape, np.float32)
+
+    def add():
+        np.add(a, b, out=sums, dtype=np.int16)
+        np.clip(sums, limits.min, limits.max, out=out, casting="unsafe")
+
+    def scale():
+        np.multiply(a, np.float32(ALPHA), out=product, dtype=np.float32)
+        np.add(product, np.float32(BETA), out=product, dtype=np.float32)
+        np.clip(product, limits.min, limits.max, out=product)
+        np.rint(product, out=out, casting="unsafe")
+
+    def fma():
+        np.multiply(a, b, out=product, dtype=np.float32)
+        np.multiply(product, np.float32(ALPHA), out=product, dtype=np.float32)
+        np.multiply(c, np.float32(BETA), out=addend, dtype=np.float32)
+        np.add(product, addend, out=product, dtype=np.float32)
+        np.clip(product, limits.min, limits.max, out=product)
+        np.rint(product, out=out, casting="unsafe")
+
+    return {"add": add, "scale": scale, "fma": fma}
+
+
+def numpy_floating(a: np.ndarray, b: np.ndarray, c: np.ndarray, out: np.ndarray) -> dict[str, Callable[[], None]]:
+    """NumPy's add, scale and FMA of floats into `out`, every loop pinned to the dtype of `out`."""
+    scratch = np.empty_like(out)
+
+    def scale():
+        np.multiply(a, ALPHA, out=out, dtype=out.dtype)
+        np.add(out, BETA, out=out, dtype=out.dtype)
+
+    def fma():
+        np.multiply(a, b, out=out, dtype=out.dtype)
+        np.multiply(out, ALPHA, out=out, dtype=out.dtype)
+        np.multiply(c, BETA, out=scratch, dtype=out.dtype)
+        np.add(out, scratch, out=out, dtype=out.dtype)
+
+    return {"add": lambda: np.add(a, b, out=out, dtype=out.dtype), "scale": scale, "fma": fma}
 
 
 def benchmark_numpy(operation: str, elements: int, dtype_str: str, settings: Settings) -> BenchmarkResult:
     rng = np.random.default_rng(settings.seed)
     a, b, c = (build_array(elements, dtype_str, rng) for _ in range(3))
-    out, scratch = np.empty_like(a), np.empty_like(a)
-
-    def scale():
-        np.multiply(a, a.dtype.type(2.5), out=out, casting="unsafe")
-        np.add(out, a.dtype.type(0.5), out=out, casting="unsafe")
-
-    def fma():
-        np.multiply(a, b, out=out)
-        np.multiply(out, a.dtype.type(2.5), out=out, casting="unsafe")
-        np.multiply(c, a.dtype.type(0.5), out=scratch, casting="unsafe")
-        np.add(out, scratch, out=out)
-
-    funcs = {"add": lambda: np.add(a, b, out=out), "scale": scale, "fma": fma}
+    out = np.empty_like(a)
+    integral = np.issubdtype(a.dtype, np.integer)
+    funcs = numpy_saturating(a, b, c, out) if integral else numpy_floating(a, b, c, out)
     return timed_result("NumPy", operation, dtype_str, elements, funcs[operation], settings)
 
 

@@ -375,7 +375,7 @@ def benchmark_gpu(
             continue
         duration = measure_average_duration(one_round, settings)
         bytes_processed = a_host.nbytes + (0 if symmetric else b_host.nbytes) + round_output.nbytes
-        round_dtype = normalize_dtype_name(str(round_output.dtype).removeprefix("torch."))
+        round_dtype = normalize_dtype_name(round_output.dtype)
         results.append(
             BenchmarkResult(
                 library=GPU_LIBRARIES[library],

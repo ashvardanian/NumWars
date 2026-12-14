@@ -106,7 +106,7 @@ def benchmark_numpy(height: int, width: int, depth: int, settings: Settings) -> 
         np.matmul(queries, documents.T, out=out)
         return out.max(axis=1).sum()
 
-    duration = measure_average_duration(_numpy_maxsim, settings)
+    duration = measure_average_duration(_numpy_maxsim, settings, "f32")
     num_operations = 2 * height * width * depth
     return BenchmarkResult(
         library="NumPy",

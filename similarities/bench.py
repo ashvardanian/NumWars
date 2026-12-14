@@ -414,7 +414,7 @@ def benchmark_gpu(
             print(f"Skipping a rival that {mismatch}")
             continue
         duration = measure_average_duration(one_round, settings)
-        output_dtype = normalize_dtype_name(str(found.dtype).removeprefix("torch."))
+        output_dtype = normalize_dtype_name(found.dtype)
         results.append(
             BenchmarkResult(
                 library=GPU_LIBRARIES[library],
