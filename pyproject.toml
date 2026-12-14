@@ -75,4 +75,4 @@ known-first-party = ["numwars"]
 combine-as-imports = true
 
 [tool.uv.sources]
-numkong = { git = "https://github.com/ashvardanian/NumKong", rev = "e00a0f8089a90170db1ea8ae5d54c75aee247c10" }
+numkong = { git = "https://github.com/ashvardanian/NumKong", rev = "22088b51dce708d66f83269e0cbc290f2dbbece4" }

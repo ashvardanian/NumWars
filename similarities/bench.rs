@@ -1130,15 +1130,18 @@ fn bench_metric_gpu<T: GpuScalar, Output: nk::StorageElement + Default + Into<f6
             };
             let mut distances =
                 Tensor::<Output, _>::zeros_in(&[count, count], device.allocator()).expect("Failed to allocate");
-            let launch = |distances: &mut Tensor<Output, nk::UnifiedAllocator>| -> Option<()> {
+            let bytes = device.workspace_bytes::<T>(metric, count, depth, packed.as_ref());
+            let mut workspace = Vec::new_in(device.allocator());
+            workspace.resize(bytes.unwrap_or(0), 0u8);
+            let mut launch = |distances: &mut Tensor<Output, nk::UnifiedAllocator>| -> Option<()> {
                 match &packed {
-                    Some(packed) => device.packed(metric, &a, packed, distances),
-                    None => device.symmetric(metric, &a, distances),
+                    Some(packed) => device.packed(metric, &a, packed, distances, &mut workspace),
+                    None => device.symmetric(metric, &a, distances, &mut workspace),
                 }?;
                 device.synchronize();
                 Some(())
             };
-            if (!symmetric && packed.is_none()) || launch(&mut distances).is_none() {
+            if (!symmetric && packed.is_none()) || bytes.is_none() || launch(&mut distances).is_none() {
                 println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             }

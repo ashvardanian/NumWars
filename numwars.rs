@@ -446,9 +446,9 @@ mod gpu {
         ) -> c_int;
     }
 
-    // C's `nk_dots_pack_size_punned_t`, `nk_dots_pack_punned_t`, `nk_dots_packed_punned_t` and
-    // `nk_dots_symmetric_punned_t`, which the angular and Euclidean kernels share. Like the Python
-    // binding, the calls pass no workspace.
+    // C's `nk_dots_pack_size_punned_t`, `nk_dots_pack_punned_t`, `nk_dots_packed_punned_t`,
+    // `nk_dots_symmetric_punned_t` and their two workspace queries, which the angular and Euclidean
+    // kernels share.
     type PackSizeKernel = unsafe extern "C" fn(usize, usize, *mut usize) -> c_int;
     type PackKernel =
         unsafe extern "C" fn(*const c_void, usize, usize, usize, *mut c_void, usize, usize, *mut c_void) -> c_int;
@@ -478,6 +478,9 @@ mod gpu {
         usize,
         *mut c_void,
     ) -> c_int;
+    type PackedWorkspaceKernel = unsafe extern "C" fn(usize, usize, usize, *mut nk::Workspace, *mut c_void) -> c_int;
+    type SymmetricWorkspaceKernel =
+        unsafe extern "C" fn(usize, usize, usize, usize, *mut nk::Workspace, *mut c_void) -> c_int;
 
     // C's `nk_attention_pack_size_punned_t`, `nk_attention_pack_punned_t` and `nk_attention_packed_punned_t`.
     type AttentionPackSizeKernel = unsafe extern "C" fn(usize, usize, usize, usize, *mut usize) -> c_int;
@@ -536,6 +539,15 @@ mod gpu {
                 GpuMetric::Dots => (b'G', b'y'),
                 GpuMetric::Angulars => (b'N', b'n'),
                 GpuMetric::Euclideans => (b'E', b'D'),
+            }
+        }
+
+        /// C's `nk_kernel_kind_t` of the packed and of the symmetric kernel's workspace query.
+        fn workspace_kinds(self) -> (u8, u8) {
+            match self {
+                GpuMetric::Dots => (b'!', b'#'),
+                GpuMetric::Angulars => (b'$', b'%'),
+                GpuMetric::Euclideans => (b'&', b','),
             }
         }
     }
@@ -730,14 +742,42 @@ mod gpu {
             Some(GpuPacked { bytes: packed, columns })
         }
 
-        /// Queues `output = metric(rows, packed)`, `[rows, columns]` of the kernel's output type, or
-        /// answers `None` when this device has no such kernel for `Scalar`.
+        /// Bytes of scratch `metric`'s kernel for `Scalar` runs fastest with over `rows` rows of
+        /// `depth`, against the `packed` columns or, without them, against the rows themselves, or
+        /// `None` when this device has no such kernel.
+        pub fn workspace_bytes<Scalar: GpuScalar>(
+            &self,
+            metric: GpuMetric,
+            rows: usize,
+            depth: usize,
+            packed: Option<&GpuPacked>,
+        ) -> Option<usize> {
+            let (packed_kind, symmetric_kind) = metric.workspace_kinds();
+            let (mut workspace, stream) = (nk::Workspace::default(), self.stream.as_raw());
+            let status = match packed {
+                Some(packed) => {
+                    let query: PackedWorkspaceKernel = unsafe { self.kernel(packed_kind, Scalar::DTYPE) }?;
+                    unsafe { query(rows, packed.columns, depth, &mut workspace, stream) }
+                }
+                None => {
+                    let query: SymmetricWorkspaceKernel = unsafe { self.kernel(symmetric_kind, Scalar::DTYPE) }?;
+                    unsafe { query(rows, depth, 0, rows, &mut workspace, stream) }
+                }
+            };
+            self.check("workspace", status);
+            Some(workspace.fastest_bytes)
+        }
+
+        /// Queues `output = metric(rows, packed)`, `[rows, columns]` of the kernel's output type, over
+        /// `workspace` of `workspace_bytes`, or answers `None` when this device has no such kernel for
+        /// `Scalar`.
         pub fn packed<Scalar: GpuScalar, Output: nk::StorageElement>(
             &self,
             metric: GpuMetric,
             rows: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
             packed: &GpuPacked,
             output: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
+            workspace: &mut [u8],
         ) -> Option<()> {
             let kernel: PackedKernel = unsafe { self.kernel(metric.kinds().0, Scalar::DTYPE) }?;
             let &[count, depth] = rows.shape() else {
@@ -755,8 +795,8 @@ mod gpu {
                     depth,
                     strides.0,
                     strides.1,
-                    std::ptr::null_mut(),
-                    0,
+                    workspace.as_mut_ptr().cast(),
+                    workspace.len(),
                     self.stream.as_raw(),
                 )
             };
@@ -764,13 +804,14 @@ mod gpu {
             Some(())
         }
 
-        /// Queues the upper triangle of `output = metric(vectors, vectors)`, or answers `None` when
-        /// this device has no such kernel for `Scalar`.
+        /// Queues the upper triangle of `output = metric(vectors, vectors)` over `workspace` of
+        /// `workspace_bytes`, or answers `None` when this device has no such kernel for `Scalar`.
         pub fn symmetric<Scalar: GpuScalar, Output: nk::StorageElement>(
             &self,
             metric: GpuMetric,
             vectors: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
             output: &mut nk::Tensor<Output, nk::UnifiedAllocator>,
+            workspace: &mut [u8],
         ) -> Option<()> {
             let kernel: SymmetricKernel = unsafe { self.kernel(metric.kinds().1, Scalar::DTYPE) }?;
             let &[count, depth] = vectors.shape() else {
@@ -788,8 +829,8 @@ mod gpu {
                     strides.1,
                     0,
                     count,
-                    std::ptr::null_mut(),
-                    0,
+                    workspace.as_mut_ptr().cast(),
+                    workspace.len(),
                     self.stream.as_raw(),
                 )
             };

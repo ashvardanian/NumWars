@@ -175,7 +175,7 @@ def build_candidates(dtype_str: str, points: int, threads: int, rng: np.random.G
     for kind in KINDS:
         options = {"out": out, "threads": threads}
         if kind != "hausdorffs":
-            size = getattr(nk, f"{kind}_workspace_size")(row_pack, column_pack, threads=threads)
+            size = getattr(nk, f"{kind}_packed_workspace")(row_pack, column_pack, threads=threads).fastest_bytes
             options["workspace"] = np.empty(size, np.uint8)
         call = partial(getattr(nk, f"{kind}_packed"), row_pack, column_pack, **options)
         candidates.append((kind, "NumKong", output_dtype, call))
@@ -278,7 +278,7 @@ def benchmark_gpu(device, input_dtype: str, points: int, settings, rng: np.rando
             continue
         options = {"out": out, "stream": device.stream}
         if kind != "hausdorffs":
-            size = getattr(nk, f"{kind}_workspace_size")(row_pack, column_pack)
+            size = getattr(nk, f"{kind}_packed_workspace")(row_pack, column_pack).fastest_bytes
             options["workspace"] = nk.zeros((size,), dtype="uint8").copy(**unified)
 
         def one_round(kind=kind, options=options):

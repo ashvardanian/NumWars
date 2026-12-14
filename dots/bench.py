@@ -275,18 +275,22 @@ def numkong_gpu_round(device: GpuDevice, a, b, output_dtype, depth: int, dtype_s
     output = torch.empty((a.shape[0], b.shape[0]), dtype=getattr(torch, str(output_dtype)), device=a.device)
     a_tensor, output_tensor = nk.from_dlpack(a), nk.from_dlpack(output)
     if symmetric:
+        sized = nk.dots_symmetric_workspace(a_tensor, dtype=nk_dtype, stream=device.stream)
+        workspace = nk.from_dlpack(torch.empty(sized.fastest_bytes, dtype=torch.uint8, device=a.device))
 
         def numkong_round() -> None:
-            nk.dots_symmetric(a_tensor, dtype=nk_dtype, out=output_tensor, stream=device.stream)
+            nk.dots_symmetric(a_tensor, dtype=nk_dtype, out=output_tensor, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
 
     else:
         pack_bytes = nk.PackedMatrix.pack_size(b.shape[0], depth, nk_dtype, capabilities=device.capabilities)
         storage = torch.empty(pack_bytes, dtype=torch.uint8, device=a.device)
         packed = nk.dots_pack(nk.from_dlpack(b), dtype=nk_dtype, out=nk.from_dlpack(storage), stream=device.stream)
+        sized = nk.dots_packed_workspace(a_tensor, packed, stream=device.stream)
+        workspace = nk.from_dlpack(torch.empty(sized.fastest_bytes, dtype=torch.uint8, device=a.device))
 
         def numkong_round() -> None:
-            nk.dots_packed(a_tensor, packed, out=output_tensor, stream=device.stream)
+            nk.dots_packed(a_tensor, packed, out=output_tensor, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
 
     return numkong_round, output
@@ -301,18 +305,29 @@ def numkong_metal_round(device: GpuDevice, a_host, b_host, output_dtype, depth: 
     a = metal.numkong_operand(device, a_host)
     output = metal.numkong_operand(device, nk.zeros((a_host.shape[0], b_host.shape[0]), dtype=str(output_dtype)))
     if symmetric:
+        sized = nk.dots_symmetric_workspace(a, dtype=nk_dtype, capabilities=device.capabilities, stream=device.stream)
+        workspace = metal.numkong_operand(device, nk.zeros((sized.fastest_bytes,), dtype="uint8"))
 
         def numkong_round() -> None:
-            nk.dots_symmetric(a, dtype=nk_dtype, out=output, capabilities=device.capabilities, stream=device.stream)
+            nk.dots_symmetric(
+                a,
+                dtype=nk_dtype,
+                out=output,
+                workspace=workspace,
+                capabilities=device.capabilities,
+                stream=device.stream,
+            )
             nk.synchronize(device.capabilities, stream=device.stream)
 
     else:
         storage = metal.numkong_operand(device, nk.zeros((pack_bytes,), dtype="uint8"))
         b = metal.numkong_operand(device, b_host)
         packed = nk.dots_pack(b, dtype=nk_dtype, out=storage, capabilities=device.capabilities, stream=device.stream)
+        sized = nk.dots_packed_workspace(a, packed, stream=device.stream)
+        workspace = metal.numkong_operand(device, nk.zeros((sized.fastest_bytes,), dtype="uint8"))
 
         def numkong_round() -> None:
-            nk.dots_packed(a, packed, out=output, stream=device.stream)
+            nk.dots_packed(a, packed, out=output, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
 
     return numkong_round, torch.from_dlpack(output)

@@ -551,9 +551,12 @@ fn bench_dtype_gpu<T: GpuScalar>(c: &mut Criterion, settings: &Settings, devices
                 println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             };
-            let launch = |product: &mut Tensor<T::Accumulator, nk::UnifiedAllocator>| {
+            let bytes = device.workspace_bytes::<T>(GpuMetric::Dots, m, k, Some(&packed));
+            let mut workspace = Vec::new_in(device.allocator());
+            workspace.resize(bytes.expect("No workspace query beside the packed kernel"), 0u8);
+            let mut launch = |product: &mut Tensor<T::Accumulator, nk::UnifiedAllocator>| {
                 device
-                    .packed(GpuMetric::Dots, &a, &packed, product)
+                    .packed(GpuMetric::Dots, &a, &packed, product, &mut workspace)
                     .expect("No packed GPU kernel");
                 device.synchronize();
             };
@@ -582,7 +585,14 @@ fn bench_dtype_gpu<T: GpuScalar>(c: &mut Criterion, settings: &Settings, devices
             let a = device.random::<T>(&[m, k], seed);
             let mut gram =
                 Tensor::<T::Accumulator, _>::zeros_in(&[m, m], device.allocator()).expect("Failed to allocate C");
-            if device.symmetric(GpuMetric::Dots, &a, &mut gram).is_none() {
+            let bytes = device.workspace_bytes::<T>(GpuMetric::Dots, m, k, None);
+            let mut workspace = Vec::new_in(device.allocator());
+            workspace.resize(bytes.unwrap_or(0), 0u8);
+            if bytes.is_none()
+                || device
+                    .symmetric(GpuMetric::Dots, &a, &mut gram, &mut workspace)
+                    .is_none()
+            {
                 println!("{name} is unavailable: NumKong has no GPU kernel for {dtype}");
                 continue;
             }
@@ -595,7 +605,7 @@ fn bench_dtype_gpu<T: GpuScalar>(c: &mut Criterion, settings: &Settings, devices
             group.throughput(Throughput::Elements(2 * pairs * k as u64));
             group.bench_function("numkong", |bench| {
                 bench.iter(|| {
-                    device.symmetric(GpuMetric::Dots, &a, &mut gram);
+                    device.symmetric(GpuMetric::Dots, &a, &mut gram, &mut workspace);
                     device.synchronize();
                 })
             });

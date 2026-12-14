@@ -407,7 +407,7 @@ In Python, they need NumKong built with `-C cmake.define.NUMKONG_CUDA_ARCH=<code
 
 ```bash
 pip install --force-reinstall --no-cache-dir \
-  "numkong @ git+https://github.com/ashvardanian/NumKong@e00a0f8089a90170db1ea8ae5d54c75aee247c10" \
+  "numkong @ git+https://github.com/ashvardanian/NumKong@22088b51dce708d66f83269e0cbc290f2dbbece4" \
   -C cmake.define.NUMKONG_CUDA_ARCH=120f
 pip install -e ".[cuda]" --extra-index-url https://download.pytorch.org/whl/cu130
 NUMWARS_DEVICES=cuda:0 NUMWARS_FILTER=cuda NUMWARS_BATCH_PER_CORE=16384 python similarities/bench.py
@@ -421,7 +421,7 @@ An empty variable counts as unset, and a value that does not parse stops the run
 Install with `uv` and run any suite directly:
 
 ```bash
-uv run --with "numkong @ git+https://github.com/ashvardanian/NumKong@e00a0f8089a90170db1ea8ae5d54c75aee247c10" \
+uv run --with "numkong @ git+https://github.com/ashvardanian/NumKong@22088b51dce708d66f83269e0cbc290f2dbbece4" \
 --with "numpy,scipy,tabulate,ml_dtypes" python similarity/bench.py
 ```
 

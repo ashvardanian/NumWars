@@ -203,16 +203,8 @@ fn run_numkong<T: nk::Shapes + Sync>(
     let mut distances = vec![T::Distance::default(); rows.len() * columns.len()];
     let stream = nk::Stream::default(nk::Capabilities::enabled_cpu());
     let points = rows.iter().chain(columns).map(Vec::len).max().unwrap_or(0);
-    let workspace_bytes = match kind {
-        ShapeKind::Chamfers => T::chamfers_workspace_size(points, points, stream.capabilities()),
-        ShapeKind::Hausdorffs => Ok(0),
-        ShapeKind::WassersteinProcrustes => {
-            T::wassersteinprocrustes_workspace_size(points, points, stream.capabilities())
-        }
-        ShapeKind::GromovWassersteins => T::gromovwassersteins_workspace_size(points, points, stream.capabilities()),
-    };
     let mut workspace = Vec::new_in(nk::UnifiedAllocator::new(&stream));
-    workspace.resize(workspace_bytes.expect("Failed to size the workspace"), 0u8);
+    workspace.resize(workspace_bytes::<T>(kind, points, &stream), 0u8);
     group.bench_function("numkong", |bench| {
         bench.iter(|| {
             let columns = &column_pack;
@@ -306,16 +298,16 @@ fn bench_kind_dtype<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
     group.finish();
 }
 
-/// Workspace bytes `kind` takes between clouds of up to `points` points under `capabilities`.
-#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
-fn workspace_bytes<T: nk::Shapes>(kind: ShapeKind, points: usize, capabilities: nk::Capabilities) -> usize {
-    match kind {
-        ShapeKind::Chamfers => T::chamfers_workspace_size(points, points, capabilities),
-        ShapeKind::Hausdorffs => Ok(0),
-        ShapeKind::WassersteinProcrustes => T::wassersteinprocrustes_workspace_size(points, points, capabilities),
-        ShapeKind::GromovWassersteins => T::gromovwassersteins_workspace_size(points, points, capabilities),
-    }
-    .expect("Failed to size the workspace")
+/// Workspace bytes `kind` takes at its fastest between clouds of up to `points` points on the
+/// device of `stream`.
+fn workspace_bytes<T: nk::Shapes>(kind: ShapeKind, points: usize, stream: &nk::Stream) -> usize {
+    let workspace = match kind {
+        ShapeKind::Chamfers => T::chamfers_packed_workspace(points, points, stream),
+        ShapeKind::Hausdorffs => return 0,
+        ShapeKind::WassersteinProcrustes => T::wassersteinprocrustes_packed_workspace(points, points, stream),
+        ShapeKind::GromovWassersteins => T::gromovwassersteins_packed_workspace(points, points, stream),
+    };
+    workspace.expect("Failed to size the workspace").fastest_bytes
 }
 
 /// Every pair of `rows` and `columns` scored by `kind` on `stream`, waiting for it.
@@ -376,7 +368,7 @@ fn bench_kind_dtype_gpu<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
             let leading = nk::ShapesPackedMatrix::<T>::new(&row_slices[..CHECKED_ROWS]).expect("Failed to pack rows");
             let all = nk::ShapesPackedMatrix::<T>::new(&column_slices).expect("Failed to pack columns");
             let mut workspace = Vec::new_in(nk::UnifiedAllocator::new(&stream));
-            workspace.resize(workspace_bytes::<T>(kind, points, stream.capabilities()), 0u8);
+            workspace.resize(workspace_bytes::<T>(kind, points, &stream), 0u8);
             let mut distances = vec![T::Distance::default(); CHECKED_ROWS * GPU_CLOUD_COUNT];
             score_on(kind, &stream, &leading, &all, &mut distances, &mut workspace);
             distances
@@ -388,7 +380,7 @@ fn bench_kind_dtype_gpu<T: nk::Shapes + nk::NumberLike + Copy + Sync>(
         let mut distances = Vec::new_in(device.allocator());
         distances.resize(GPU_CLOUD_COUNT * GPU_CLOUD_COUNT, T::Distance::default());
         let mut workspace = Vec::new_in(device.allocator());
-        workspace.resize(workspace_bytes::<T>(kind, points, device.capabilities), 0u8);
+        workspace.resize(workspace_bytes::<T>(kind, points, &device.stream), 0u8);
         score_on(
             kind,
             &device.stream,

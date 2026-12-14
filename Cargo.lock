@@ -1080,7 +1080,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "forkunion"
 version = "4.0.0-rc.1"
-source = "git+https://github.com/ashvardanian/ForkUnion#ce67be6511ce8cfc4b139b3e7266ec0e5edc372c"
+source = "git+https://github.com/ashvardanian/ForkUnion?rev=27c08e7e2ec63025e30452a573ce3b022955f67b#27c08e7e2ec63025e30452a573ce3b022955f67b"
 dependencies = [
  "cmake",
 ]
@@ -2128,7 +2128,7 @@ dependencies = [
 [[package]]
 name = "numkong"
 version = "8.0.0-rc.1"
-source = "git+https://github.com/ashvardanian/NumKong?rev=e00a0f8089a90170db1ea8ae5d54c75aee247c10#e00a0f8089a90170db1ea8ae5d54c75aee247c10"
+source = "git+https://github.com/ashvardanian/NumKong?rev=22088b51dce708d66f83269e0cbc290f2dbbece4#22088b51dce708d66f83269e0cbc290f2dbbece4"
 dependencies = [
  "cmake",
  "forkunion",

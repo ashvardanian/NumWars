@@ -308,9 +308,11 @@ def numkong_gpu_round(device: GpuDevice, metric: str, a, b, output_dtype, ndim: 
     a_tensor, output_tensor = nk.from_dlpack(a), nk.from_dlpack(output)
     if symmetric:
         kernel = SYMMETRIC_KERNELS[metric]
+        sized = getattr(nk, f"{metric}s_symmetric_workspace")(a_tensor, dtype=nk_dtype, stream=device.stream)
+        workspace = nk.from_dlpack(torch.empty(sized.fastest_bytes, dtype=torch.uint8, device=a.device))
 
         def numkong_round():
-            kernel(a_tensor, dtype=nk_dtype, out=output_tensor, stream=device.stream)
+            kernel(a_tensor, dtype=nk_dtype, out=output_tensor, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
             return output
 
@@ -319,9 +321,11 @@ def numkong_gpu_round(device: GpuDevice, metric: str, a, b, output_dtype, ndim: 
         storage = torch.empty(pack_bytes, dtype=torch.uint8, device=a.device)
         packed = nk.dots_pack(nk.from_dlpack(b), dtype=nk_dtype, out=nk.from_dlpack(storage), stream=device.stream)
         kernel = PACKED_KERNELS[metric]
+        sized = getattr(nk, f"{metric}s_packed_workspace")(a_tensor, packed, stream=device.stream)
+        workspace = nk.from_dlpack(torch.empty(sized.fastest_bytes, dtype=torch.uint8, device=a.device))
 
         def numkong_round():
-            kernel(a_tensor, packed, out=output_tensor, stream=device.stream)
+            kernel(a_tensor, packed, out=output_tensor, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
             return output
 
@@ -341,9 +345,19 @@ def numkong_metal_round(
     found = torch.from_dlpack(output)
     if symmetric:
         kernel = SYMMETRIC_KERNELS[metric]
+        query = getattr(nk, f"{metric}s_symmetric_workspace")
+        sized = query(a, dtype=nk_dtype, capabilities=device.capabilities, stream=device.stream)
+        workspace = metal.numkong_operand(device, nk.zeros((sized.fastest_bytes,), dtype="uint8"))
 
         def numkong_round():
-            kernel(a, dtype=nk_dtype, out=output, capabilities=device.capabilities, stream=device.stream)
+            kernel(
+                a,
+                dtype=nk_dtype,
+                out=output,
+                workspace=workspace,
+                capabilities=device.capabilities,
+                stream=device.stream,
+            )
             nk.synchronize(device.capabilities, stream=device.stream)
             return found
 
@@ -352,9 +366,11 @@ def numkong_metal_round(
         b = metal.numkong_operand(device, b_host)
         packed = nk.dots_pack(b, dtype=nk_dtype, out=storage, capabilities=device.capabilities, stream=device.stream)
         kernel = PACKED_KERNELS[metric]
+        sized = getattr(nk, f"{metric}s_packed_workspace")(a, packed, stream=device.stream)
+        workspace = metal.numkong_operand(device, nk.zeros((sized.fastest_bytes,), dtype="uint8"))
 
         def numkong_round():
-            kernel(a, packed, out=output, stream=device.stream)
+            kernel(a, packed, out=output, workspace=workspace, stream=device.stream)
             nk.synchronize(device.capabilities, stream=device.stream)
             return found
 
