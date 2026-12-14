@@ -177,36 +177,36 @@ Also benchmarked: `nalgebra::gemm`, `matrixmultiply::sgemm`.
 
 ### Rust
 
-| NumKong                           |       Speed | Speedup | Alternative                     |      Speed |
-| :-------------------------------- | ----------: | ------: | :------------------------------ | ---------: |
-| `nk_dots_packed`, _i8 → i32_      |   625 TSO/s |   0.84× | `cublasLtMatmul`                |  747 TSO/s |
-| `nk_dots_packed`, _u8 → u32_      |   629 TSO/s |       – | –                               |          – |
-| `nk_dots_packed`, _bf16 → f32_    |   246 TSO/s |   0.62× | `cublasLtMatmul`                |  398 TSO/s |
-| `nk_dots_packed`, _f16 → f32_     |   245 TSO/s |   0.64× | `cublasLtMatmul`                |  384 TSO/s |
-| `nk_dots_packed`, _f32 → f64_     |  1.46 TSO/s |  0.022× | `cublasLtMatmul`, _f32 → f32_   | 65.4 TSO/s |
-| `nk_dots_packed`, _f64 → f64_     |           ⋯ |       ⋯ | `cublasLtMatmul`                |          ⋯ |
-| `nk_dots_packed`, _e4m3 → f32_    |   595 TSO/s |   0.77× | `cublasLtMatmul`                |  772 TSO/s |
-| `nk_dots_packed`, _e5m2 → f32_    |   617 TSO/s |       – | –                               |          – |
-| `nk_dots_packed`, _e2m3 → f32_    |   647 TSO/s |       – | –                               |          – |
-| `nk_dots_packed`, _e3m2 → f32_    |   630 TSO/s |       – | –                               |          – |
-| `nk_dots_packed`, _e2m1 → f32_    | 1,226 TSO/s |   1.24× | `cublasLtMatmul`, NVFP4         |  992 TSO/s |
-| `nk_dots_packed`, _i4 → i32_      |   651 TSO/s |       – | –                               |          – |
-| `nk_dots_packed`, _u4 → u32_      |   778 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _i8 → i32_   |   628 TSO/s |   1.68× | `cublasLtMatmul`, A × Aᵀ        |  373 TSO/s |
-| `nk_dots_symmetric`, _u8 → u32_   |   638 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _bf16 → f32_ |   311 TSO/s |   1.56× | `cublasLtMatmul`, A × Aᵀ        |  200 TSO/s |
-| `nk_dots_symmetric`, _f16 → f32_  |   300 TSO/s |   1.56× | `cublasLtMatmul`, A × Aᵀ        |  193 TSO/s |
-| `nk_dots_symmetric`, _f32 → f64_  |  1.42 TSO/s |  0.024× | `cublasSsyrk`, _f32 → f32_      | 58.7 TSO/s |
-| `nk_dots_symmetric`, _f64 → f64_  |           ⋯ |       ⋯ | `cublasDsyrk`                   |          ⋯ |
-| `nk_dots_symmetric`, _e4m3 → f32_ |   608 TSO/s |   1.57× | `cublasLtMatmul`, A × Aᵀ        |  388 TSO/s |
-| `nk_dots_symmetric`, _e5m2 → f32_ |   623 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _e2m3 → f32_ |   648 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _e3m2 → f32_ |   638 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _e2m1 → f32_ | 1,257 TSO/s |   2.26× | `cublasLtMatmul`, NVFP4, A × Aᵀ |  555 TSO/s |
-| `nk_dots_symmetric`, _i4 → i32_   |   653 TSO/s |       – | –                               |          – |
-| `nk_dots_symmetric`, _u4 → u32_   |   747 TSO/s |       – | –                               |          – |
+| NumKong                           |       Speed | Speedup | Alternative                     |       Speed |
+| :-------------------------------- | ----------: | ------: | :------------------------------ | ----------: |
+| `nk_dots_packed`, _i8 → i32_      |   650 TSO/s |   0.79× | `cublasLtMatmul`                |   822 TSO/s |
+| `nk_dots_packed`, _u8 → u32_      |   655 TSO/s |       – | –                               |           – |
+| `nk_dots_packed`, _bf16 → f32_    |   332 TSO/s |   0.80× | `cublasLtMatmul`                |   413 TSO/s |
+| `nk_dots_packed`, _f16 → f32_     |   324 TSO/s |   0.81× | `cublasLtMatmul`                |   400 TSO/s |
+| `nk_dots_packed`, _f32 → f64_     |  1.47 TSO/s |  0.022× | `cublasLtMatmul`, _f32 → f32_   |  65.5 TSO/s |
+| `nk_dots_packed`, _f64 → f64_     |           ⋯ |       ⋯ | `cublasLtMatmul`                |           ⋯ |
+| `nk_dots_packed`, _e4m3 → f32_    |   632 TSO/s |   0.81× | `cublasLtMatmul`                |   778 TSO/s |
+| `nk_dots_packed`, _e5m2 → f32_    |   644 TSO/s |       – | –                               |           – |
+| `nk_dots_packed`, _e2m3 → f32_    |   660 TSO/s |       – | –                               |           – |
+| `nk_dots_packed`, _e3m2 → f32_    |   654 TSO/s |       – | –                               |           – |
+| `nk_dots_packed`, _e2m1 → f32_    | 1,272 TSO/s |   0.89× | `cublasLtMatmul`, NVFP4         | 1,422 TSO/s |
+| `nk_dots_packed`, _i4 → i32_      |   680 TSO/s |       – | –                               |           – |
+| `nk_dots_packed`, _u4 → u32_      |   768 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _i8 → i32_   |   668 TSO/s |   1.62× | `cublasLtMatmul`, A × Aᵀ        |   412 TSO/s |
+| `nk_dots_symmetric`, _u8 → u32_   |   675 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _bf16 → f32_ |   337 TSO/s |   1.63× | `cublasLtMatmul`, A × Aᵀ        |   207 TSO/s |
+| `nk_dots_symmetric`, _f16 → f32_  |   325 TSO/s |   1.62× | `cublasLtMatmul`, A × Aᵀ        |   200 TSO/s |
+| `nk_dots_symmetric`, _f32 → f64_  |  1.40 TSO/s |  0.024× | `cublasSsyrk`, _f32 → f32_      |  58.3 TSO/s |
+| `nk_dots_symmetric`, _f64 → f64_  |           ⋯ |       ⋯ | `cublasDsyrk`                   |           ⋯ |
+| `nk_dots_symmetric`, _e4m3 → f32_ |   642 TSO/s |   1.64× | `cublasLtMatmul`, A × Aᵀ        |   391 TSO/s |
+| `nk_dots_symmetric`, _e5m2 → f32_ |   656 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _e2m3 → f32_ |   680 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _e3m2 → f32_ |   670 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _e2m1 → f32_ | 1,276 TSO/s |   1.79× | `cublasLtMatmul`, NVFP4, A × Aᵀ |   715 TSO/s |
+| `nk_dots_symmetric`, _i4 → i32_   |   682 TSO/s |       – | –                               |           – |
+| `nk_dots_symmetric`, _u4 → u32_   |   737 TSO/s |       – | –                               |           – |
 
-> Measured November 27, 2026.
+> Measured December 14, 2026.
 
 ### Python
 

@@ -198,45 +198,45 @@ Also benchmarked: `nalgebra::gemm`.
 
 | NumKong                                 |        Speed | Speedup | Alternative                           |      Speed |
 | :-------------------------------------- | -----------: | ------: | :------------------------------------ | ---------: |
-| `nk_angulars_packed`, _i8 → f32_        |   36.3 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _u8 → f32_        |   53.4 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _bf16 → f32_      |    140 TSO/s |   1.27× | `cublasLtMatmul`                      |  110 TSO/s |
-| `nk_angulars_packed`, _f16 → f32_       |    137 TSO/s |   1.25× | `cublasLtMatmul`                      |  109 TSO/s |
-| `nk_angulars_packed`, _f32 → f64_       |   0.69 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.3 TSO/s |
+| `nk_angulars_packed`, _i8 → f32_        |    174 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _u8 → f32_        |    208 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _bf16 → f32_      |    144 TSO/s |   1.27× | `cublasLtMatmul`                      |  114 TSO/s |
+| `nk_angulars_packed`, _f16 → f32_       |    141 TSO/s |   1.25× | `cublasLtMatmul`                      |  112 TSO/s |
+| `nk_angulars_packed`, _f32 → f64_       |  0.669 TSO/s |  0.025× | `cublasLtMatmul`, _f32 → f32_         | 26.4 TSO/s |
 | `nk_angulars_packed`, _f64 → f64_       | 0.0763 TSO/s |  0.097× | `cublasLtMatmul`                      | 0.79 TSO/s |
-| `nk_angulars_packed`, _e4m3 → f32_      |    205 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _e5m2 → f32_      |    226 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _e2m3 → f32_      |    224 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _e3m2 → f32_      |    221 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _e2m1 → f32_      |    342 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _i4 → f32_        |   36.8 TSO/s |       – | –                                     |          – |
-| `nk_angulars_packed`, _u4 → f32_        |   54.8 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _i8 → f32_     |   34.2 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _u8 → f32_     |   50.0 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _bf16 → f32_   |    129 TSO/s |   2.22× | `cublasLtMatmul`, A × Aᵀ              | 57.9 TSO/s |
-| `nk_angulars_symmetric`, _f16 → f32_    |    125 TSO/s |   2.20× | `cublasLtMatmul`, A × Aᵀ              | 57.0 TSO/s |
-| `nk_angulars_symmetric`, _f32 → f64_    |   0.61 TSO/s |  0.046× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 13.2 TSO/s |
+| `nk_angulars_packed`, _e4m3 → f32_      |    210 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _e5m2 → f32_      |    228 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _e2m3 → f32_      |    228 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _e3m2 → f32_      |    225 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _e2m1 → f32_      |    358 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _i4 → f32_        |    184 TSO/s |       – | –                                     |          – |
+| `nk_angulars_packed`, _u4 → f32_        |    241 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _i8 → f32_     |    156 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _u8 → f32_     |    189 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _bf16 → f32_   |    130 TSO/s |   2.23× | `cublasLtMatmul`, A × Aᵀ              | 58.4 TSO/s |
+| `nk_angulars_symmetric`, _f16 → f32_    |    128 TSO/s |   2.22× | `cublasLtMatmul`, A × Aᵀ              | 57.7 TSO/s |
+| `nk_angulars_symmetric`, _f32 → f64_    |  0.594 TSO/s |  0.045× | `cublasLtMatmul`, _f32 → f32_, A × Aᵀ | 13.3 TSO/s |
 | `nk_angulars_symmetric`, _f64 → f64_    | 0.0727 TSO/s |   0.18× | `cublasLtMatmul`, A × Aᵀ              | 0.39 TSO/s |
-| `nk_angulars_symmetric`, _e4m3 → f32_   |    162 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _e5m2 → f32_   |    200 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _e2m3 → f32_   |    192 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _e3m2 → f32_   |    188 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _e2m1 → f32_   |    311 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _i4 → f32_     |   35.0 TSO/s |       – | –                                     |          – |
-| `nk_angulars_symmetric`, _u4 → f32_     |   51.7 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _i8 → f32_      |   96.4 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _u8 → f32_      |   96.6 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _bf16 → f32_    |    142 TSO/s |   1.29× | `cublasLtMatmul`                      |  110 TSO/s |
-| `nk_euclideans_packed`, _f16 → f32_     |    139 TSO/s |   1.27× | `cublasLtMatmul`                      |  109 TSO/s |
-| `nk_euclideans_packed`, _f32 → f64_     |   0.69 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.3 TSO/s |
+| `nk_angulars_symmetric`, _e4m3 → f32_   |    166 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _e5m2 → f32_   |    202 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _e2m3 → f32_   |    187 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _e3m2 → f32_   |    189 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _e2m1 → f32_   |    319 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _i4 → f32_     |    161 TSO/s |       – | –                                     |          – |
+| `nk_angulars_symmetric`, _u4 → f32_     |    213 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _i8 → f32_      |    231 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _u8 → f32_      |    233 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _bf16 → f32_    |    147 TSO/s |   1.30× | `cublasLtMatmul`                      |  114 TSO/s |
+| `nk_euclideans_packed`, _f16 → f32_     |    143 TSO/s |   1.28× | `cublasLtMatmul`                      |  112 TSO/s |
+| `nk_euclideans_packed`, _f32 → f64_     |  0.672 TSO/s |  0.026× | `cublasLtMatmul`, _f32 → f32_         | 26.3 TSO/s |
 | `nk_euclideans_packed`, _f64 → f64_     | 0.0761 TSO/s |  0.096× | `cublasLtMatmul`                      | 0.79 TSO/s |
-| `nk_euclideans_packed`, _e4m3 → f32_    |    211 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _e5m2 → f32_    |    231 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _e2m3 → f32_    |    232 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _e3m2 → f32_    |    228 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _e2m1 → f32_    |    358 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _i4 → f32_      |    102 TSO/s |       – | –                                     |          – |
-| `nk_euclideans_packed`, _u4 → f32_      |    103 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _e4m3 → f32_    |    217 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _e5m2 → f32_    |    236 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _e2m3 → f32_    |    236 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _e3m2 → f32_    |    234 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _e2m1 → f32_    |    365 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _i4 → f32_      |    239 TSO/s |       – | –                                     |          – |
+| `nk_euclideans_packed`, _u4 → f32_      |    271 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _i8 → f32_   |   88.0 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _u8 → f32_   |   88.1 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _bf16 → f32_ |    131 TSO/s |   2.26× | `cublasLtMatmul`, A × Aᵀ              | 57.7 TSO/s |
@@ -251,7 +251,7 @@ Also benchmarked: `nalgebra::gemm`.
 | `nk_euclideans_symmetric`, _i4 → f32_   |   93.9 TSO/s |       – | –                                     |          – |
 | `nk_euclideans_symmetric`, _u4 → f32_   |   94.7 TSO/s |       – | –                                     |          – |
 
-> Measured November 27, 2026.
+> Measured December 14, 2026, except the _f64 → f64_ and the symmetric Euclidean rows, measured November 27, 2026.
 
 ### Python
 
