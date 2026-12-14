@@ -380,7 +380,9 @@ Tuning knobs (environment variables):
 | `NUMWARS_DIMS_HEIGHT`    | 1024    | Rows of `C = A × Bᵀ` in GEMM-shaped suites                |
 | `NUMWARS_DIMS_WIDTH`     | 128     | Columns of `C = A × Bᵀ` in GEMM-shaped suites             |
 | `NUMWARS_DIMS_DEPTH`     | 1536    | Shared dimension of `A` and `B` in GEMM-shaped suites     |
-| `NUMWARS_SHAPE_POINTS`   | 32      | Points per cloud in the `shapes` suite                      |
+| `NUMWARS_HEADS_QUERY`    | 32      | Query heads in the `attention` suite                      |
+| `NUMWARS_HEADS_SHARED`   | 8       | Key-value heads, a divisor of `NUMWARS_HEADS_QUERY`       |
+| `NUMWARS_SHAPE_POINTS`   | 32      | Points per cloud in the `shapes` suite                    |
 | `NUMWARS_DEVICES`        | cuda:0  | CUDA devices in GPU suites, like `cuda:0,cuda:1`          |
 | `NUMWARS_SAMPLE_SIZE`    | 50      | Criterion samples per benchmark, Rust only                |
 | `NUMWARS_OUTPUT`         | table   | Human-readable `table` or machine-readable `json`, Python |

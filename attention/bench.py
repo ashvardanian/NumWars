@@ -2,9 +2,10 @@
 """
 Ragged scaled-dot-product attention benchmarks: NumKong vs PyTorch vs NumPy.
 
-Computes O = softmax(Q K^T / sqrt(d)) V for a single ragged segment with 8 heads,
-comparing NumKong's pre-packed KV-cache kernels against PyTorch's fused CPU
-`scaled_dot_product_attention` and a NumPy matmul + softmax baseline.
+Computes O = softmax(Q K^T / sqrt(d)) V for a single ragged segment with NUMWARS_HEADS_QUERY query
+heads over NUMWARS_HEADS_SHARED key-value heads, comparing NumKong's pre-packed KV-cache kernels
+against PyTorch's fused CPU `scaled_dot_product_attention` and a NumPy matmul + softmax baseline,
+which repeats each key-value head.
 
 With a CUDA or ROCm build of NumKong and PyTorch's, each GPU in NUMWARS_DEVICES adds rows named like
 `attention/numkong/bf16/16384x128x16384<cuda:0>` for every dtype NumKong's GPU attention takes,
@@ -62,8 +63,6 @@ try:
 except ImportError:
     cupy = None
 
-HEAD_COUNT = 8
-
 
 @dataclass
 class BenchmarkResult:
@@ -84,24 +83,24 @@ def display_signature_name(input_dtype: str, output_dtype: str) -> str:
     return f"{input_dtype} → {output_dtype}"
 
 
-def attention_operations(kv_length: int, head_dim: int, query_count: int) -> int:
-    # Q·K^T and P·V each cost 2·h·q·kv·d scalar operations
-    return 4 * HEAD_COUNT * query_count * kv_length * head_dim
+def attention_operations(heads: int, kv_length: int, head_dim: int, query_count: int) -> int:
+    # Q·K^T and P·V each cost 2·h·q·kv·d scalar operations, h counting query heads
+    return 4 * heads * query_count * kv_length * head_dim
 
 
 def benchmark_numkong(
     kv_length: int, head_dim: int, query_count: int, dtype_str: str, settings: Settings
 ) -> BenchmarkResult:
     rng = np.random.default_rng(settings.seed)
-    row_width = HEAD_COUNT * head_dim
+    row_width, kv_width = settings.heads_query * head_dim, settings.heads_shared * head_dim
     if dtype_str == "i8":
         queries = nk.Tensor(rng.integers(-32, 32, (query_count, row_width)).astype(np.int8))
-        keys = nk.Tensor(rng.integers(-32, 32, (kv_length, row_width)).astype(np.int8))
-        values = nk.Tensor(rng.integers(-32, 32, (kv_length, row_width)).astype(np.int8))
+        keys = nk.Tensor(rng.integers(-32, 32, (kv_length, kv_width)).astype(np.int8))
+        values = nk.Tensor(rng.integers(-32, 32, (kv_length, kv_width)).astype(np.int8))
     else:
         queries = nk.Tensor((rng.standard_normal((query_count, row_width)) * 0.3).astype(np.float32)).astype(dtype_str)
-        keys = nk.Tensor((rng.standard_normal((kv_length, row_width)) * 0.3).astype(np.float32)).astype(dtype_str)
-        values = nk.Tensor((rng.standard_normal((kv_length, row_width)) * 0.3).astype(np.float32)).astype(dtype_str)
+        keys = nk.Tensor((rng.standard_normal((kv_length, kv_width)) * 0.3).astype(np.float32)).astype(dtype_str)
+        values = nk.Tensor((rng.standard_normal((kv_length, kv_width)) * 0.3).astype(np.float32)).astype(dtype_str)
     kv_offsets = np.array([0, kv_length], dtype=np.uint32)
     query_offsets = np.array([0, query_count], dtype=np.uint32)
     packed = nk.attention_pack(keys, values, key_offsets=kv_offsets, depth=head_dim, threads=settings.threads)
@@ -113,7 +112,7 @@ def benchmark_numkong(
         ),
         settings,
     )
-    num_operations = attention_operations(kv_length, head_dim, query_count)
+    num_operations = attention_operations(settings.heads_query, kv_length, head_dim, query_count)
     return BenchmarkResult(
         library="NumKong",
         input_dtype=dtype_str,
@@ -132,17 +131,19 @@ def benchmark_torch(
 ) -> BenchmarkResult:
     dtype = {"f32": torch.float32, "bf16": torch.bfloat16, "f16": torch.float16}[dtype_str]
     generator = torch.Generator().manual_seed(settings.seed)
-    queries = torch.randn(1, HEAD_COUNT, query_count, head_dim, generator=generator).to(dtype) * 0.3
-    keys = torch.randn(1, HEAD_COUNT, kv_length, head_dim, generator=generator).to(dtype) * 0.3
-    values = torch.randn(1, HEAD_COUNT, kv_length, head_dim, generator=generator).to(dtype) * 0.3
+    queries = torch.randn(1, settings.heads_query, query_count, head_dim, generator=generator).to(dtype) * 0.3
+    keys = torch.randn(1, settings.heads_shared, kv_length, head_dim, generator=generator).to(dtype) * 0.3
+    values = torch.randn(1, settings.heads_shared, kv_length, head_dim, generator=generator).to(dtype) * 0.3
 
     with torch.no_grad():
         duration = measure_average_duration(
-            lambda: F.scaled_dot_product_attention(queries, keys, values),  # timed: SDPA allocates its output
+            lambda: F.scaled_dot_product_attention(
+                queries, keys, values, enable_gqa=True
+            ),  # timed: SDPA allocates its output
             settings,
             dtype_str,
         )
-    num_operations = attention_operations(kv_length, head_dim, query_count)
+    num_operations = attention_operations(settings.heads_query, kv_length, head_dim, query_count)
     return BenchmarkResult(
         library="PyTorch",
         input_dtype=dtype_str,
@@ -156,12 +157,21 @@ def benchmark_torch(
     )
 
 
-def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: Settings) -> BenchmarkResult:
+def composed_operands(
+    kv_length: int, head_dim: int, query_count: int, settings: Settings
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32]:
+    """Heads-first F32 queries, keys and values of the matmul + softmax compositions, each key-value head
+    repeated for the query heads sharing it, and their F32 softmax scale."""
     rng = np.random.default_rng(settings.seed)
-    queries = (rng.standard_normal((HEAD_COUNT, query_count, head_dim)) * 0.3).astype(np.float32)
-    keys = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    values = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    scale = np.float32(1 / np.sqrt(head_dim))
+    group = settings.heads_query // settings.heads_shared
+    queries = (rng.standard_normal((settings.heads_query, query_count, head_dim)) * 0.3).astype(np.float32)
+    kv_shape = (settings.heads_shared, kv_length, head_dim)
+    keys, values = (np.repeat((rng.standard_normal(kv_shape) * 0.3).astype(np.float32), group, 0) for _ in range(2))
+    return queries, keys, values, np.float32(1 / np.sqrt(head_dim))
+
+
+def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: Settings) -> BenchmarkResult:
+    queries, keys, values, scale = composed_operands(kv_length, head_dim, query_count, settings)
 
     def _numpy_attention():
         scores = np.matmul(queries, keys.transpose(0, 2, 1))  # timed: NumPy allocates each step
@@ -172,7 +182,7 @@ def benchmark_numpy(kv_length: int, head_dim: int, query_count: int, settings: S
         return np.matmul(weights, values)  # timed: NumPy allocates each step
 
     duration = measure_average_duration(_numpy_attention, settings, "f32")
-    num_operations = attention_operations(kv_length, head_dim, query_count)
+    num_operations = attention_operations(settings.heads_query, kv_length, head_dim, query_count)
     return BenchmarkResult(
         library="NumPy",
         input_dtype="f32",
@@ -229,7 +239,7 @@ def pinned_offsets(count: int) -> np.ndarray:
 
 
 def gpu_result(library: str, dtype_str: str, output_dtype: str, shape: tuple, duration: float, label: str, mismatch):
-    kv_length, head_dim, query_count = shape
+    _, kv_length, head_dim, query_count = shape
     return BenchmarkResult(
         library=library,
         input_dtype=dtype_str,
@@ -249,7 +259,7 @@ def numkong_gpu_round(device: GpuDevice, queries, keys, values, head_dim: int, d
     """NumKong's attention of PyTorch operands on a CUDA or ROCm `device`, returning its synchronized output."""
     nk_dtype = numkong_dtype_name(dtype_str)
     pack_bytes = nk.AttentionPackedMatrix.pack_size(
-        HEAD_COUNT, head_dim, keys.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
+        keys.shape[1] // head_dim, head_dim, keys.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
     )
     storage = torch.empty(pack_bytes, dtype=torch.uint8, device=queries.device)
     key_offsets, query_offsets = pinned_offsets(keys.shape[0]), pinned_offsets(queries.shape[0])
@@ -280,7 +290,7 @@ def numkong_metal_round(device: GpuDevice, queries_host, keys_host, values_host,
     """NumKong's attention of copies of the host operands on a Metal `device`, returning its synchronized output."""
     nk_dtype = numkong_dtype_name(dtype_str)
     pack_bytes = nk.AttentionPackedMatrix.pack_size(
-        HEAD_COUNT, head_dim, keys_host.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
+        keys_host.shape[1] // head_dim, head_dim, keys_host.shape[0], 1, nk_dtype, capabilities=int(device.capabilities)
     )
     storage = metal.numkong_operand(device, nk.zeros((pack_bytes,), dtype="uint8"))
     key_offsets, query_offsets = (
@@ -313,11 +323,14 @@ def benchmark_gpu(
 ) -> list[BenchmarkResult]:
     """NumKong's attention on `device` and its vendor's fused rivals, each first round compared with
     NumKong's CPU attention on the leading queries, printing and marking any mismatch."""
-    shape = (kv_length, head_dim, query_count)
+    shape = (settings.heads_query, kv_length, head_dim, query_count)
     size = f"{kv_length}x{head_dim}x{query_count}"
     rng = np.random.default_rng(settings.seed)
-    width = HEAD_COUNT * head_dim
-    hosts = [gpu_operands(rows, width, dtype_str, rng) for rows in (query_count, kv_length, kv_length)]
+    width, kv_width = settings.heads_query * head_dim, settings.heads_shared * head_dim
+    hosts = [
+        gpu_operands(rows, columns, dtype_str, rng)
+        for rows, columns in ((query_count, width), (kv_length, kv_width), (kv_length, kv_width))
+    ]
     match device.vendor:
         case "cuda":
             operands = [torch_operand(device, host, dtype_str) for host in hosts]
@@ -388,11 +401,7 @@ def benchmark_cupy_gpu(
         return []
     if cupy is None:
         return []
-    rng = np.random.default_rng(settings.seed)
-    queries_host = (rng.standard_normal((HEAD_COUNT, query_count, head_dim)) * 0.3).astype(np.float32)
-    keys_host = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    values_host = (rng.standard_normal((HEAD_COUNT, kv_length, head_dim)) * 0.3).astype(np.float32)
-    scale = np.float32(1 / np.sqrt(head_dim))
+    queries_host, keys_host, values_host, scale = composed_operands(kv_length, head_dim, query_count, settings)
     leading = min(CHECKED_ROWS, query_count)
     scores = np.matmul(queries_host[:, :leading], keys_host.transpose(0, 2, 1)) * scale
     weights = np.exp(scores - scores.max(axis=-1, keepdims=True))
@@ -418,7 +427,7 @@ def benchmark_cupy_gpu(
             print(f"✗ {mismatch}")
         duration = measure_average_duration(cupy_round, settings, "f32")
         cupy.get_default_memory_pool().free_all_blocks()
-    shape = (kv_length, head_dim, query_count)
+    shape = (settings.heads_query, kv_length, head_dim, query_count)
     return [gpu_result("CuPy", "f32", "f32", shape, duration, device.label, mismatch)]
 
 
@@ -455,7 +464,8 @@ def main():
         "kv_length": kv_length,
         "head_dim": head_dim,
         "query_count": query_count,
-        "head_count": HEAD_COUNT,
+        "heads_query": settings.heads_query,
+        "heads_shared": settings.heads_shared,
         "numkong_version": getattr(nk, "__version__", None),
         "numpy_version": np.__version__,
         "torch_version": getattr(torch, "__version__", None) if torch else None,
@@ -510,7 +520,8 @@ def main():
         print("No benchmarks were run.")
         return
 
-    print(f"Attention: {HEAD_COUNT} heads, Q({query_count}×{head_dim}) over KV({kv_length}×{head_dim})")
+    heads = f"{settings.heads_query} heads over {settings.heads_shared} key-value heads"
+    print(f"Attention: {heads}, Q({query_count}×{head_dim}) over KV({kv_length}×{head_dim})")
     print()
     table_rows = [
         {

@@ -119,7 +119,9 @@ def attention_rivals(device: GpuDevice, dtype_str: str, queries, keys, values, h
     ]
 
     def torch_round():
-        attended = torch.nn.functional.scaled_dot_product_attention(*heads_first)  # timed: SDPA allocates its output
+        attended = torch.nn.functional.scaled_dot_product_attention(
+            *heads_first, enable_gqa=True
+        )  # timed: SDPA allocates its output
         torch.cuda.synchronize(queries.device)
         return attended
 

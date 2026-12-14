@@ -11,6 +11,8 @@ NUMWARS_DIMS            1536     Vector length
 NUMWARS_DIMS_HEIGHT     1024     Rows of `C = A @ B.T` in GEMM-shaped suites
 NUMWARS_DIMS_WIDTH      128      Columns of `C = A @ B.T` in GEMM-shaped suites
 NUMWARS_DIMS_DEPTH      1536     Shared dimension of `A` and `B` in GEMM-shaped suites
+NUMWARS_HEADS_QUERY     32       Query heads in the attention suite
+NUMWARS_HEADS_SHARED    8        Key-value heads, a divisor of `NUMWARS_HEADS_QUERY`
 NUMWARS_SHAPE_POINTS    32       Points per cloud in the shape-distance suite
 NUMWARS_DEVICES         vendor:0 GPUs in GPU suites, like `cuda:0,cuda:1`, `rocm:0` or `metal:0`, one row per device
 NUMWARS_OUTPUT          table    Human-readable `table` or machine-readable `json`
@@ -147,6 +149,8 @@ class Settings:
     dims_height: int
     dims_width: int
     dims_depth: int
+    heads_query: int
+    heads_shared: int
     shape_points: int
     output: str
 
@@ -179,6 +183,10 @@ def read_settings(suite: str) -> Settings:
         filter_pattern = re.compile(filter) if filter else None
     except re.error:
         filter_pattern = None
+    heads_query, heads_shared = env_count("NUMWARS_HEADS_QUERY", 32), env_count("NUMWARS_HEADS_SHARED", 8)
+    if heads_query % heads_shared:
+        expected = "a divisor of NUMWARS_HEADS_QUERY"
+        raise SystemExit(f'NUMWARS_HEADS_SHARED="{heads_shared}" does not parse, expected {expected}')
     return Settings(
         devices=devices,
         filter=filter,
@@ -192,6 +200,8 @@ def read_settings(suite: str) -> Settings:
         dims_height=env_count("NUMWARS_DIMS_HEIGHT", 1024),
         dims_width=env_count("NUMWARS_DIMS_WIDTH", 128),
         dims_depth=env_count("NUMWARS_DIMS_DEPTH", 1536),
+        heads_query=heads_query,
+        heads_shared=heads_shared,
         shape_points=env_count("NUMWARS_SHAPE_POINTS", 32),
         output=env_parsed("NUMWARS_OUTPUT", "table", {"table": "table", "json": "json"}.get, "table or json"),
     )
@@ -211,6 +221,8 @@ def print_settings(settings: Settings) -> None:
     print(f"- Dims height: {settings.dims_height}")
     print(f"- Dims width: {settings.dims_width}")
     print(f"- Dims depth: {settings.dims_depth}")
+    print(f"- Heads query: {settings.heads_query}")
+    print(f"- Heads shared: {settings.heads_shared}")
     print(f"- Shape points: {settings.shape_points}")
     print(f"- Output: {settings.output}")
 

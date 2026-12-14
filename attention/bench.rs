@@ -1,9 +1,9 @@
 //! Benchmark for ragged scaled-dot-product attention
 //!
-//! Computes O = softmax(Q K^T / sqrt(d)) V for a single ragged segment with 8 heads,
-//! comparing NumKong's pre-packed KV-cache kernels against a composed candle CPU
-//! pipeline (matmul -> softmax -> matmul, the mainstream Rust shape — candle's fused
-//! flash-attention exists only for CUDA).
+//! Computes O = softmax(Q K^T / sqrt(d)) V for a single ragged segment with NUMWARS_HEADS_QUERY
+//! query heads over NUMWARS_HEADS_SHARED key-value heads, comparing NumKong's pre-packed KV-cache
+//! kernels against a composed candle CPU pipeline (matmul -> softmax -> matmul, the mainstream Rust
+//! shape — candle's fused flash-attention exists only for CUDA).
 //!
 //! Competitors:
 //! - numkong (AttentionPackedMatrix::attention on pre-packed KV)
@@ -14,7 +14,8 @@
 //! random and live in unified memory, every round synchronizes the stream, and the first round is
 //! compared with NumKong's CPU attention on the leading queries. On CUDA the BF16 and F16 groups
 //! race a cuBLASLt composition shaped like candle's: `Q × Kᵀ` per head, a softmax kernel, then
-//! `P × V` per head; on Metal they race candle's own composition on the same device.
+//! `P × V` per head; on Metal they race candle's own composition on the same device. Neither takes
+//! grouped heads, so both read each key-value head repeated for the query heads sharing it.
 //!
 //! Run with:
 //! ```bash
@@ -44,8 +45,6 @@ use numwars::devices::cuda::{self, CublasLtGemm, CublasLtLayout, CublasLtTypes};
 use numwars::{gpu_check, gpu_devices, GpuDevice, GpuScalar, Vendor, GPU_TOLERANCE};
 use numwars::{random_values, try_spawn_pool, Settings};
 
-const HEAD_COUNT: usize = 8;
-
 /// Input ranges with the spread of the Python suite's `0.3 × standard_normal` and `integers(-32, 32)`.
 const FLOATS: (f32, f32) = (-0.5, 0.5);
 const SIGNED: (f32, f32) = (-32.0, 32.0);
@@ -55,25 +54,23 @@ const SIGNED: (f32, f32) = (-32.0, 32.0);
 fn run_numkong<T: nk::Attention + nk::NumberLike>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     range: (f32, f32),
-    seed: u32,
-    kv_length: usize,
-    head_dim: usize,
-    query_count: usize,
-    threads: usize,
+    settings: &Settings,
 ) {
-    let row_width = HEAD_COUNT * head_dim;
-    let mut rng = StdRng::seed_from_u64(seed.into());
-    let mut random = |rows: usize| {
-        let data: Vec<T> = random_values(&mut rng, rows * row_width, range.0, range.1);
-        nk::Tensor::<T>::from_slice(&data, &[rows, row_width]).expect("Failed to create the operand")
+    let (kv_length, head_dim, query_count) = (settings.dims_height, settings.dims_width, settings.dims_depth);
+    let (row_width, kv_width) = (settings.heads_query * head_dim, settings.heads_shared * head_dim);
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let mut random = |rows: usize, width: usize| {
+        let data: Vec<T> = random_values(&mut rng, rows * width, range.0, range.1);
+        nk::Tensor::<T>::from_slice(&data, &[rows, width]).expect("Failed to create the operand")
     };
-    let (queries, keys, values) = (random(query_count), random(kv_length), random(kv_length));
+    let queries = random(query_count, row_width);
+    let (keys, values) = (random(kv_length, kv_width), random(kv_length, kv_width));
     let mut outputs = nk::Tensor::<f32>::zeros(&[query_count, row_width]).expect("Failed to allocate the outputs");
     let kv_offsets = [0u32, kv_length as u32];
     let query_offsets = [0u32, query_count as u32];
 
     // Bidirectional, like candle's unmasked softmax
-    match try_spawn_pool(threads) {
+    match try_spawn_pool(settings.threads) {
         Some(mut pool) => {
             let cache = nk::AttentionPackedMatrix::<T>::new_parallel(
                 &keys.view(),
@@ -123,23 +120,27 @@ fn run_numkong<T: nk::Attention + nk::NumberLike>(
     }
 }
 
-fn run_candle(
-    group: &mut BenchmarkGroup<'_, WallTime>,
-    dtype: DType,
-    seed: u32,
-    kv_length: usize,
-    head_dim: usize,
-    query_count: usize,
-) {
+fn run_candle(group: &mut BenchmarkGroup<'_, WallTime>, dtype: DType, settings: &Settings) {
+    let (kv_length, head_dim, query_count) = (settings.dims_height, settings.dims_width, settings.dims_depth);
+    let (heads, kv_heads) = (settings.heads_query, settings.heads_shared);
     let device = Device::Cpu;
-    let mut rng = StdRng::seed_from_u64(seed.into());
-    let mut random = |rows: usize| {
-        let data: Vec<f32> = random_values(&mut rng, HEAD_COUNT * rows * head_dim, FLOATS.0, FLOATS.1);
-        CandleTensor::from_vec(data, (1, HEAD_COUNT, rows, head_dim), &device)
+    let mut rng = StdRng::seed_from_u64(settings.seed.into());
+    let mut random = |heads: usize, rows: usize| {
+        let data: Vec<f32> = random_values(&mut rng, heads * rows * head_dim, FLOATS.0, FLOATS.1);
+        CandleTensor::from_vec(data, (1, heads, rows, head_dim), &device)
             .and_then(|t| t.to_dtype(dtype))
             .expect("Failed to create the operand")
     };
-    let (queries, keys, values) = (random(query_count), random(kv_length), random(kv_length));
+    let queries = random(heads, query_count);
+    // candle's matmul takes no grouped heads, so each key-value head repeats per query head.
+    let mut repeated = || {
+        let shared = (1, kv_heads, heads / kv_heads, kv_length, head_dim);
+        random(kv_heads, kv_length)
+            .unsqueeze(2)
+            .and_then(|t| t.broadcast_as(shared)?.reshape((1, heads, kv_length, head_dim)))
+            .expect("Failed to repeat the key-value heads")
+    };
+    let (keys, values) = (repeated(), repeated());
     let scale = 1.0 / (head_dim as f64).sqrt();
 
     group.bench_function("candle", |b| {
@@ -159,13 +160,16 @@ fn run_candle(
 
 // region: Benchmarks
 
+/// Scalar operations of one call: `Q × Kᵀ` and `P × V` each cost
+/// 2 · heads · queries · keys · depth, counting query heads.
+fn attention_operations(settings: &Settings) -> u64 {
+    (4 * settings.heads_query * settings.dims_depth * settings.dims_height * settings.dims_width) as u64
+}
+
 fn bench_attention_dtype(
     c: &mut Criterion,
     settings: &Settings,
     dtype: &str,
-    kv_length: usize,
-    head_dim: usize,
-    query_count: usize,
     run: impl FnOnce(&mut BenchmarkGroup<'_, WallTime>),
 ) {
     let name = format!("attention/{dtype}");
@@ -174,10 +178,7 @@ fn bench_attention_dtype(
     }
 
     let mut group = c.benchmark_group(name);
-    // Q·K^T and P·V each cost 2·h·q·kv·d scalar operations
-    group.throughput(Throughput::Elements(
-        (4 * HEAD_COUNT * query_count * kv_length * head_dim) as u64,
-    ));
+    group.throughput(Throughput::Elements(attention_operations(settings)));
     run(&mut group);
     group.finish();
 }
@@ -189,28 +190,24 @@ pub fn bench_attention(c: &mut Criterion, settings: &Settings) {
     if std::env::var("RAYON_NUM_THREADS").is_err() {
         std::env::set_var("RAYON_NUM_THREADS", settings.threads.to_string());
     }
-    let kv_length = settings.dims_height;
-    let head_dim = settings.dims_width;
-    let query_count = settings.dims_depth;
-    let (threads, seed) = (settings.threads, settings.seed);
 
     // candle's CPU backend has no BF16 matmul ("unsupported dtype BF16 for op matmul"),
     // so it competes only in the F16 and F32 groups.
-    bench_attention_dtype(c, settings, "bf16", kv_length, head_dim, query_count, |group| {
-        run_numkong::<nk::bf16>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
+    bench_attention_dtype(c, settings, "bf16", |group| {
+        run_numkong::<nk::bf16>(group, FLOATS, settings);
     });
-    bench_attention_dtype(c, settings, "f16", kv_length, head_dim, query_count, |group| {
-        run_numkong::<nk::f16>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
-        run_candle(group, DType::F16, seed, kv_length, head_dim, query_count);
+    bench_attention_dtype(c, settings, "f16", |group| {
+        run_numkong::<nk::f16>(group, FLOATS, settings);
+        run_candle(group, DType::F16, settings);
     });
-    bench_attention_dtype(c, settings, "e4m3", kv_length, head_dim, query_count, |group| {
-        run_numkong::<nk::e4m3>(group, FLOATS, seed, kv_length, head_dim, query_count, threads);
+    bench_attention_dtype(c, settings, "e4m3", |group| {
+        run_numkong::<nk::e4m3>(group, FLOATS, settings);
     });
-    bench_attention_dtype(c, settings, "i8", kv_length, head_dim, query_count, |group| {
-        run_numkong::<i8>(group, SIGNED, seed, kv_length, head_dim, query_count, threads);
+    bench_attention_dtype(c, settings, "i8", |group| {
+        run_numkong::<i8>(group, SIGNED, settings);
     });
-    bench_attention_dtype(c, settings, "f32", kv_length, head_dim, query_count, |group| {
-        run_candle(group, DType::F32, seed, kv_length, head_dim, query_count);
+    bench_attention_dtype(c, settings, "f32", |group| {
+        run_candle(group, DType::F32, settings);
     });
 }
 
@@ -483,6 +480,23 @@ fn bench_candle<T: GpuScalar + nk::NumberLike>(
     });
 }
 
+/// `tensor`, `[rows, heads × depth]`, with each head repeated `repeats` times, for the rivals that
+/// take no grouped heads.
+#[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
+fn repeat_heads<'device, T: GpuScalar>(
+    device: &'device GpuDevice,
+    tensor: &nk::Tensor<T, nk::UnifiedAllocator>,
+    depth: usize,
+    repeats: usize,
+) -> nk::Tensor<T, nk::UnifiedAllocator<'device>> {
+    let shape = [tensor.shape()[0], tensor.shape()[1] * repeats];
+    let heads = tensor.as_slice().chunks(depth);
+    let repeated: Vec<T> = heads
+        .flat_map(|head| std::iter::repeat_n(head, repeats).flatten().copied())
+        .collect();
+    nk::Tensor::<T, _>::from_slice_in(&repeated, &shape, device.allocator()).expect("Failed to allocate")
+}
+
 /// Adds the rival of `device`'s vendor to `group`: cuBLASLt on CUDA and candle on Metal, while no
 /// softmax kernel is written for hipBLASLt.
 #[cfg(any(feature = "cuda", feature = "rocm", feature = "metal"))]
@@ -518,15 +532,16 @@ fn bench_attention_gpu<T: GpuScalar + nk::Attention>(
     rival: Option<Rival<T>>,
 ) {
     let (key_count, depth, query_count) = (settings.dims_height, settings.dims_width, settings.dims_depth);
-    let (width, seed) = (HEAD_COUNT * depth, u64::from(settings.seed));
+    let (width, kv_width) = (settings.heads_query * depth, settings.heads_shared * depth);
+    let seed = u64::from(settings.seed);
     for device in devices {
         let name = format!("attention/{dtype}{}", device.label());
         if !settings.selects(&name) {
             continue;
         }
         let queries = device.random::<T>(&[query_count, width], seed);
-        let keys = device.random::<T>(&[key_count, width], seed + 1);
-        let values = device.random::<T>(&[key_count, width], seed + 2);
+        let keys = device.random::<T>(&[key_count, kv_width], seed + 1);
+        let values = device.random::<T>(&[key_count, kv_width], seed + 2);
         let Some(key_values) = device.attention_pack(&keys, &values, depth) else {
             println!("{name} is unavailable: NumKong has no GPU attention for {dtype}");
             continue;
@@ -548,12 +563,15 @@ fn bench_attention_gpu<T: GpuScalar + nk::Attention>(
             println!("✗ {error}");
         }
         let mut group = c.benchmark_group(&name);
-        group.throughput(Throughput::Elements(
-            (4 * HEAD_COUNT * query_count * key_count * depth) as u64,
-        ));
+        group.throughput(Throughput::Elements(attention_operations(settings)));
         group.bench_function("numkong", |bench| bench.iter(|| launch(&mut outputs)));
         if let Some(rival) = rival {
-            rival(&mut group, &name, device, operands, depth, &expected);
+            let repeats = settings.heads_query / settings.heads_shared;
+            let (keys, values) = (
+                repeat_heads(device, &keys, depth, repeats),
+                repeat_heads(device, &values, depth, repeats),
+            );
+            rival(&mut group, &name, device, [&queries, &keys, &values], depth, &expected);
         }
         group.finish();
     }

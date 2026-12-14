@@ -1,6 +1,6 @@
 # Attention Benchmarks
 
-Ragged scaled-dot-product attention over a pre-packed KV cache with 8 heads:
+Ragged scaled-dot-product attention over a pre-packed KV cache, 32 query heads sharing 8 key-value heads:
 
 $$O = \mathrm{softmax}\left(\frac{QK^\top}{\sqrt{d}}\right) V$$
 
@@ -104,27 +104,27 @@ Also benchmarked: `numpy.matmul`.
 
 ### Rust
 
-| NumKong                             |       Speed | Speedup | Alternative                     |      Speed |
-| :---------------------------------- | ----------: | ------: | :------------------------------ | ---------: |
-| `nk_attention_packed`, _bf16 → f32_ |   234 TSO/s |   2.85× | `cublasLtMatmul`, _bf16 → bf16_ | 82.0 TSO/s |
-| `nk_attention_packed`, _f16 → f32_  |   227 TSO/s |   2.77× | `cublasLtMatmul`, _f16 → f16_   | 82.0 TSO/s |
-| `nk_attention_packed`, _e4m3 → f32_ | 362 TSO/s ✗ |       – | –                               |          – |
-| `nk_attention_packed`, _i8 → f32_   |   358 TSO/s |       – | –                               |          – |
+| NumKong                             |     Speed | Speedup | Alternative                     |      Speed |
+| :---------------------------------- | --------: | ------: | :------------------------------ | ---------: |
+| `nk_attention_packed`, _bf16 → f32_ | 229 TSO/s |   2.78× | `cublasLtMatmul`, _bf16 → bf16_ | 82.2 TSO/s |
+| `nk_attention_packed`, _f16 → f32_  | 225 TSO/s |   2.74× | `cublasLtMatmul`, _f16 → f16_   | 82.1 TSO/s |
+| `nk_attention_packed`, _e4m3 → f32_ | 351 TSO/s |       – | –                               |          – |
+| `nk_attention_packed`, _i8 → f32_   | 345 TSO/s |       – | –                               |          – |
 
-> Measured November 27, 2026.
+> Measured December 13, 2026.
 
 ### Python
 
 Also benchmarked: `torch.nn.functional.scaled_dot_product_attention<flash>`, `torch.nn.functional.scaled_dot_product_attention<efficient>`, `cupy.matmul`.
 
-| NumKong                                  |       Speed | Speedup | Alternative                                                              |     Speed |
-| :--------------------------------------- | ----------: | ------: | :----------------------------------------------------------------------- | --------: |
-| `numkong.attention_packed`, _bf16 → f32_ |   231 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 345 TSO/s |
-| `numkong.attention_packed`, _f16 → f32_  |   224 TSO/s |   0.67× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 336 TSO/s |
-| `numkong.attention_packed`, _e4m3 → f32_ | 357 TSO/s ✗ |       – | –                                                                        |         – |
-| `numkong.attention_packed`, _i8 → f32_   |   353 TSO/s |       – | –                                                                        |         – |
+| NumKong                                  |     Speed | Speedup | Alternative                                                              |     Speed |
+| :--------------------------------------- | --------: | ------: | :----------------------------------------------------------------------- | --------: |
+| `numkong.attention_packed`, _bf16 → f32_ | 229 TSO/s |   0.62× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _bf16 → bf16_ | 369 TSO/s |
+| `numkong.attention_packed`, _f16 → f32_  | 224 TSO/s |   0.63× | `torch.nn.functional.scaled_dot_product_attention<cudnn>`, _f16 → f16_   | 357 TSO/s |
+| `numkong.attention_packed`, _e4m3 → f32_ | 348 TSO/s |       – | –                                                                        |         – |
+| `numkong.attention_packed`, _i8 → f32_   | 345 TSO/s |       – | –                                                                        |         – |
 
-> Measured November 27, 2026.
+> Measured December 13, 2026.
 
 ## 20× Apple M5 Pro GPU
 
@@ -154,15 +154,17 @@ The Apple GPU rows run 4096 queries over 4096 keys, a quarter of the SM120 shape
 
 ## Settings
 
-| Variable              | Meaning            |
-| :-------------------- | :----------------- |
-| `NUMWARS_DIMS_HEIGHT` | KV context length  |
-| `NUMWARS_DIMS_WIDTH`  | Head dimension     |
-| `NUMWARS_DIMS_DEPTH`  | Query count        |
-| `NUMWARS_FILTER`      | Rows to run        |
-| `NUMWARS_THREADS`     | Competitor threads |
+| Variable               | Meaning                                       |
+| :--------------------- | :-------------------------------------------- |
+| `NUMWARS_DIMS_HEIGHT`  | KV context length                             |
+| `NUMWARS_DIMS_WIDTH`   | Head dimension                                |
+| `NUMWARS_DIMS_DEPTH`   | Query count                                   |
+| `NUMWARS_HEADS_QUERY`  | Query heads                                   |
+| `NUMWARS_HEADS_SHARED` | Key-value heads, a divisor of the query heads |
+| `NUMWARS_FILTER`       | Rows to run                                   |
+| `NUMWARS_THREADS`      | Competitor threads                            |
 
-Throughput counts 4 · heads · queries · kv · head_dim scalar operations per call: two matrix products at 2 operations per multiply-add.
+Throughput counts 4 · query_heads · queries · kv · head_dim scalar operations per call: two matrix products at 2 operations per multiply-add.
 
 ## Run It
 

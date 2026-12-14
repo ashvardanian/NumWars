@@ -11,6 +11,8 @@
 //! NUMWARS_DIMS_HEIGHT     1024     Rows of `C = A × Bᵀ` in GEMM-shaped suites
 //! NUMWARS_DIMS_WIDTH      128      Columns of `C = A × Bᵀ` in GEMM-shaped suites
 //! NUMWARS_DIMS_DEPTH      1536     Shared dimension of `A` and `B` in GEMM-shaped suites
+//! NUMWARS_HEADS_QUERY     32       Query heads in the attention suite
+//! NUMWARS_HEADS_SHARED    8        Key-value heads, a divisor of `NUMWARS_HEADS_QUERY`
 //! NUMWARS_SHAPE_POINTS    32       Points per cloud in the shape-distance suite
 //! NUMWARS_DEVICES         probed   GPUs in GPU suites, like `cuda:0,cuda:1`, `rocm:0` or `metal:0`, one row per device
 //! NUMWARS_SAMPLE_SIZE     50       Criterion samples per benchmark
@@ -130,6 +132,8 @@ pub struct Settings {
     pub dims_height: usize,
     pub dims_width: usize,
     pub dims_depth: usize,
+    pub heads_query: usize,
+    pub heads_shared: usize,
     pub shape_points: usize,
     pub sample_size: usize,
 }
@@ -179,9 +183,16 @@ impl Settings {
             dims_height: env_count("NUMWARS_DIMS_HEIGHT", 1024),
             dims_width: env_count("NUMWARS_DIMS_WIDTH", 128),
             dims_depth: env_count("NUMWARS_DIMS_DEPTH", 1536),
+            heads_query: env_count("NUMWARS_HEADS_QUERY", 32),
+            heads_shared: env_count("NUMWARS_HEADS_SHARED", 8),
             shape_points: env_count("NUMWARS_SHAPE_POINTS", 32),
             sample_size: env_count("NUMWARS_SAMPLE_SIZE", 50),
         };
+        if !settings.heads_query.is_multiple_of(settings.heads_shared) {
+            let shared = settings.heads_shared;
+            eprintln!("NUMWARS_HEADS_SHARED=\"{shared}\" does not parse, expected a divisor of NUMWARS_HEADS_QUERY");
+            std::process::exit(1);
+        }
         settings.print();
         settings
     }
@@ -208,6 +219,8 @@ impl Settings {
         println!("- Dims height: {}", self.dims_height);
         println!("- Dims width: {}", self.dims_width);
         println!("- Dims depth: {}", self.dims_depth);
+        println!("- Heads query: {}", self.heads_query);
+        println!("- Heads shared: {}", self.heads_shared);
         println!("- Shape points: {}", self.shape_points);
         println!("- Sample size: {}", self.sample_size);
     }
@@ -835,8 +848,9 @@ mod gpu {
         }
 
         /// Queues bidirectional attention of `queries`, `[tokens, heads × depth]` of one segment
-        /// spanning `query_offsets`, over `key_values` into F32 `output`, or answers `None` when this
-        /// device has no attention kernel for `Scalar`.
+        /// spanning `query_offsets`, over `key_values`, whose heads each serve an equal share of
+        /// the query heads, into F32 `output`, or answers `None` when this device has no attention
+        /// kernel for `Scalar`.
         pub fn attention<Scalar: GpuScalar>(
             &self,
             queries: &nk::Tensor<Scalar, nk::UnifiedAllocator>,
@@ -845,14 +859,15 @@ mod gpu {
             output: &mut nk::Tensor<f32, nk::UnifiedAllocator>,
         ) -> Option<()> {
             let kernel: AttentionPackedKernel = unsafe { self.kernel(b'F', Scalar::DTYPE) }?;
-            let (tokens, heads, depth) = (queries.shape()[0], key_values.heads, key_values.depth);
+            let (tokens, depth) = (queries.shape()[0], key_values.depth);
+            let heads = queries.shape()[1] / depth;
             let scale = 1.0 / (depth as f32).sqrt();
             let strides = (queries.stride_bytes(0) as usize, output.stride_bytes(0) as usize);
             let (source, target) = (queries.as_ptr().cast(), output.as_mut_ptr().cast());
             let status = unsafe {
                 kernel(
                     heads,
-                    heads,
+                    key_values.heads,
                     depth,
                     query_offsets.as_ptr(),
                     tokens,
